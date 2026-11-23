@@ -331,7 +331,8 @@
 								           Foreground="#C4C4C4" FontSize="14" IsVisible="False"/>
 
 								<Grid Grid.Row="2" ColumnDefinitions="*, Auto" Margin="0,20,0,0">
-									<Label x:Name="LogLabel" Grid.Column="0" VerticalAlignment="Center" Classes="LiteLabel" FontSize="11" Foreground="#C4C4C4"/>
+									<Label x:Name="LogLabel" Grid.Column="0" VerticalAlignment="Bottom" Margin="5,0,0,5"
+									       Padding="0" Classes="LiteLabel" FontSize="11" Foreground="#C4C4C4"/>
 									<Button x:Name="PlayButton" Grid.Column="1" Content="PLAY" Click="PlayButton_OnClick" Classes="custom-Auth" Width="180" Height="45"/>
 								</Grid>
 							</Grid>
@@ -359,7 +360,6 @@
 		<controls:ToastControl x:Name="MainToast"
                        VerticalAlignment="Top"
                        HorizontalAlignment="Center"
-                       Margin="0,30,0,0"
                        ZIndex="500"/>
 
 

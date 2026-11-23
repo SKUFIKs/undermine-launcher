@@ -59,7 +59,9 @@ namespace UnderMine.Core.Game
             int serverId,
             UserDto userInfo,
             LauncherOptions options,
-            CancellationToken ct)
+            CancellationToken ct,
+            string? serverNameHint = null,
+            string? serverAddress = null)
         {
             try
             {
@@ -72,6 +74,11 @@ namespace UnderMine.Core.Game
                 var serverInfo = await _userClient.GetServerConfig(loginResult, ct, serverId)
                     ?? throw new InvalidOperationException("Server config not received.");
                 var serverName = SanitizeFolderName(serverInfo.ServerName);
+                var serverDisplayName = string.IsNullOrWhiteSpace(serverNameHint)
+                    ? serverInfo.ServerName
+                    : serverNameHint!.Trim();
+                if (string.IsNullOrWhiteSpace(serverDisplayName))
+                    serverDisplayName = "Server";
 
                 // 2. Build manifest.
                 await _reporter.ReportAsync("manifest", 0.6, "Fetching build manifest...");
@@ -115,7 +122,22 @@ namespace UnderMine.Core.Game
                 if (firstLaunch && !FirstLaunchSettings.ForceFullscreen(instancePath))
                     _logger.LogWarning("Could not enable fullscreen in {InstancePath}", instancePath);
 
-                // 8. Build and launch the process.
+                // 8. Make sure the selected server is present in the in-game multiplayer list.
+                if (!string.IsNullOrWhiteSpace(serverAddress))
+                {
+                    if (GameServerList.EnsureServer(instancePath, serverDisplayName, serverAddress, _logger))
+                    {
+                        _logger.LogInformation("Ensured server {ServerName} ({Address}) in {FileName}",
+                            serverDisplayName, serverAddress, GameServerList.FileName);
+                    }
+                    else
+                    {
+                        _logger.LogWarning("Could not add server {ServerName} ({Address}) to {FileName}",
+                            serverDisplayName, serverAddress, GameServerList.FileName);
+                    }
+                }
+
+                // 9. Build and launch the process.
                 await _reporter.ReportAsync("launch", 0.5, "Launching Minecraft...");
                 var startInfo = _processLauncher.BuildProcess(
                     manifest,

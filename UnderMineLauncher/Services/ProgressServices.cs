@@ -30,6 +30,9 @@ namespace UnderMine.Services
         private readonly Dictionary<string, (double Progress, double Weight)> _stages = new();
         private double _currentDisplayedProgress = 0;
 
+        /// <summary>Incremented on every report so a superseded animation stops immediately.</summary>
+        private long _progressGeneration;
+
         /// <summary>Folder that contains one complete log file per launcher run.</summary>
         public static string SessionLogDirectory { get; private set; } = string.Empty;
 
@@ -188,6 +191,7 @@ namespace UnderMine.Services
             if (logThis) Log(message, "PROGRESS");
 
             double targetGlobalProgress;
+            long generation;
             lock (_syncLock)
             {
                 if (_stages.ContainsKey(stageName))
@@ -200,16 +204,20 @@ namespace UnderMine.Services
 
                 double currentWeightedSum = _stages.Values.Sum(x => x.Progress * x.Weight);
                 targetGlobalProgress = (currentWeightedSum / totalWeight) * 100;
+                generation = ++_progressGeneration;
             }
 
-            await UpdateSmoothly(message, targetGlobalProgress, stageName);
+            await UpdateSmoothly(message, targetGlobalProgress, stageName, generation);
         }
 
-        private async Task UpdateSmoothly(string message, double targetProgress, string tag)
+        private async Task UpdateSmoothly(string message, double targetProgress, string tag, long generation)
         {
             double startProgress;
             lock (_syncLock)
             {
+                // A newer report arrived first; it owns the animation now.
+                if (generation != _progressGeneration) return;
+
                 startProgress = _currentDisplayedProgress;
                 if (targetProgress < startProgress || Math.Abs(targetProgress - startProgress) < 0.01)
                 {
@@ -224,8 +232,18 @@ namespace UnderMine.Services
 
             for (int i = 1; i <= steps; i++)
             {
-                double newProgress = startProgress + delta * ((double)i / steps);
-                lock (_syncLock) { _currentDisplayedProgress = newProgress; }
+                double newProgress;
+                lock (_syncLock)
+                {
+                    // Under parallel downloads reports arrive while the previous animation
+                    // is still running. Drop the stale one instead of letting two animations
+                    // fight over the same value (that was the visible jitter).
+                    if (generation != _progressGeneration) return;
+
+                    newProgress = startProgress + delta * ((double)i / steps);
+                    _currentDisplayedProgress = newProgress;
+                }
+
                 NotifyUI(message, newProgress, tag);
                 await Task.Delay((int)_updateIntervalMs);
             }
@@ -240,6 +258,7 @@ namespace UnderMine.Services
         {
             lock (_syncLock)
             {
+                _progressGeneration++;
                 _currentDisplayedProgress = 0;
                 var keys = _stages.Keys.ToList();
                 foreach (var key in keys) _stages[key] = (0, _stages[key].Weight);

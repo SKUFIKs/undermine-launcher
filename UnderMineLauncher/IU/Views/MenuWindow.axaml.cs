@@ -4,6 +4,7 @@ using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
@@ -210,8 +211,7 @@ public partial class MenuWindow : Window
 
             Dispatcher.UIThread.Post(() =>
             {
-                ServerListBox.ItemsSource = serverLists;
-                EmptyServersText.IsVisible = serverLists is null || serverLists.Count == 0;
+                ApplyServerList(serverLists);
             });
         }
         catch (Exception ex)
@@ -222,8 +222,7 @@ public partial class MenuWindow : Window
                 _logger.LogWarning(ex, "Server list unavailable; using cached list");
                 Dispatcher.UIThread.Post(() =>
                 {
-                    ServerListBox.ItemsSource = cached;
-                    EmptyServersText.IsVisible = cached.Count == 0;
+                    ApplyServerList(cached);
                 });
                 ShowError("Server is unavailable. Showing the cached server list.");
             }
@@ -233,6 +232,19 @@ public partial class MenuWindow : Window
                 EmptyServersText.IsVisible = true;
             }
         }
+    }
+
+    /// <summary>
+    /// Binds the server list and preselects the first available server so PLAY works
+    /// without an extra click right after the launcher starts.
+    /// </summary>
+    private void ApplyServerList(List<ServerList>? servers)
+    {
+        ServerListBox.ItemsSource = servers;
+        EmptyServersText.IsVisible = servers is null || servers.Count == 0;
+
+        if (servers is { Count: > 0 })
+            ServerListBox.SelectedIndex = 0;
     }
 
     private async void PlayButton_OnClick(object? sender, RoutedEventArgs e)
@@ -292,7 +304,8 @@ public partial class MenuWindow : Window
                 _userInfo,
                 options,
                 _installCts.Token,
-                selectedServer.ServerName);
+                selectedServer.ServerName,
+                selectedServer.IPAddress);
 
             if (launchResult)
                 ShowSuccess($"{selectedServer.ServerName} launched!");
@@ -401,14 +414,23 @@ public partial class MenuWindow : Window
         if (!ProgressBar.IsVisible) ProgressBar.IsVisible = true;
 
         Loader.Progress = value;
-        PercentText.Text = $"{(int)Math.Round(value)}%";
+
+        var percentText = $"{(int)Math.Round(value)}%";
+        if (PercentText.Text != percentText)
+            PercentText.Text = percentText;
 
         if (!string.IsNullOrWhiteSpace(message))
         {
-            LogBox.Text = message;
-            // The bottom log line doubles as a live status line during long operations,
-            // so the current download speed is visible without opening the log file.
-            SetStatusLine(message);
+            if (LogBox.Text != message)
+                LogBox.Text = message;
+
+            // During the download the top message is just "Downloading N/M" and the bottom
+            // line is driven by the one-per-second speed log entries. Other progress
+            // messages can reuse the bottom line as a status line.
+            var isDownloadProgress = tag == "sync" &&
+                                     message.StartsWith("Downloading ", StringComparison.Ordinal);
+            if (!isDownloadProgress)
+                SetStatusLine(message);
         }
     }
 
@@ -587,7 +609,8 @@ public partial class MenuWindow : Window
         if (cleanText.Length > 120)
             cleanText = cleanText.Substring(0, 117) + "...";
 
-        LogLabel.Content = cleanText;
+        if (!Equals(LogLabel.Content, cleanText))
+            LogLabel.Content = cleanText;
     }
 
     private void SetNavigationEnabled(bool enabled)

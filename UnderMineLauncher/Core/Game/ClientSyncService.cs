@@ -26,7 +26,7 @@ namespace UnderMine.Core.Game
         private readonly ProgressService _reporter;
         private readonly ILogger<ClientSyncService> _logger;
         private const int MaxRetries = 3;
-        private const int MaxParallelDownloads = 16;
+        private const int MaxParallelDownloads = 10;
 
         /// <summary>Directories/files the launcher must never delete, even when absent from the manifest.</summary>
         private static readonly HashSet<string> ProtectedRoots = new(StringComparer.OrdinalIgnoreCase)
@@ -188,6 +188,7 @@ namespace UnderMine.Core.Game
 
             long completedBytes = 0;
             var stopwatch = Stopwatch.StartNew();
+            long lastProgressTicks = 0;
             long lastSpeedLogTicks = Environment.TickCount64;
 
             _reporter.Log($"Downloading {total} files ({FormatBytes(totalBytes)})...");
@@ -199,28 +200,40 @@ namespace UnderMine.Core.Game
                 {
                     await DownloadFileWithRetryAsync(file, gameDir, ct);
                     var current = Interlocked.Increment(ref completed);
-                    var downloadedBytes = Interlocked.Add(ref completedBytes, file.Size);
-
-                    // Skip the first half-second: too few bytes have landed for a meaningful rate.
-                    var elapsedSeconds = stopwatch.Elapsed.TotalSeconds;
-                    var speed = elapsedSeconds >= 0.5
-                        ? FormatSpeed(downloadedBytes / elapsedSeconds)
-                        : "…";
+                    Interlocked.Add(ref completedBytes, file.Size);
 
                     if (current % 25 == 0 || current == total)
-                        _logger.LogInformation("Synced {Current}/{Total} files ({Speed})", current, total, speed);
+                        _logger.LogInformation("Synced {Current}/{Total} files", current, total);
 
-                    ReportProgress((double)current / total, $"Downloading {current}/{total} · {speed}");
-
-                    // A speed line every five seconds keeps the session log useful for diagnostics
-                    // without flooding it on large packs.
                     var nowTicks = Environment.TickCount64;
+
+                    // Throttle to two updates per second and take the snapshot after winning
+                    // the throttle, so a late thread cannot report an older count and make
+                    // the progress bar jump backwards.
+                    var lastProgress = Interlocked.Read(ref lastProgressTicks);
+                    if (nowTicks - lastProgress >= 500 &&
+                        Interlocked.CompareExchange(ref lastProgressTicks, nowTicks, lastProgress) == lastProgress)
+                    {
+                        var progressSnapshot = Volatile.Read(ref completed);
+                        _ = _reporter.ReportAsync("sync", (double)progressSnapshot / total, $"Downloading {progressSnapshot}/{total}");
+                    }
+
+                    // One speed line per second is enough for the bottom status line and
+                    // keeps the UI from flickering under a burst of completed files.
+                    // The displayed value is the average speed for the whole download.
                     var previousTicks = Interlocked.Read(ref lastSpeedLogTicks);
-                    if (nowTicks - previousTicks >= 5000 &&
+                    if (nowTicks - previousTicks >= 1000 &&
                         Interlocked.CompareExchange(ref lastSpeedLogTicks, nowTicks, previousTicks) == previousTicks)
                     {
+                        var completedSnapshot = Volatile.Read(ref completed);
+                        var bytesSnapshot = Interlocked.Read(ref completedBytes);
+                        var elapsedSeconds = stopwatch.Elapsed.TotalSeconds;
+                        var averageSpeed = elapsedSeconds > 0
+                            ? FormatSpeed(bytesSnapshot / elapsedSeconds)
+                            : "…";
+
                         _reporter.Log(
-                            $"Downloaded {current}/{total} ({FormatBytes(downloadedBytes)}) · {speed}",
+                            $"Downloaded {completedSnapshot}/{total} ({FormatBytes(bytesSnapshot)}) · {averageSpeed}",
                             "PROGRESS");
                     }
                 }
