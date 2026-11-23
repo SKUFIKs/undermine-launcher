@@ -5,7 +5,9 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Serilog;
 using System;
+using System.IO;
 using System.Net.Http;
+using System.Threading.Tasks;
 using UnderMine.Core.Network;
 using UnderMine.Core.Game;
 using UnderMine.Models;
@@ -23,33 +25,74 @@ class Program
     [STAThread]
     public static void Main(string[] args)
     {
-        // Load .env file
-        DotNetEnv.Env.Load();
+        // Velopack hooks (install/update/uninstall) must run before any application code.
+        VelopackApp.Build().Run();
 
-        // Configure Serilog
+        // Load .env next to the executable first; fall back to the current directory for
+        // development (dotnet run from the repository root).
+        var envPath = Path.Combine(AppContext.BaseDirectory, ".env");
+        if (File.Exists(envPath))
+            DotNetEnv.Env.Load(envPath);
+        else
+            DotNetEnv.Env.Load();
+
+        // Configure Serilog. Always write under the per-user storage directory: the install
+        // directory may be read-only (Program Files) and logs must survive updates.
+        var logDirectory = Path.Combine(
+            new SystemService().GetStorageDirectory().Value, "logs");
+        Directory.CreateDirectory(logDirectory);
+
+        // One complete log file per launcher run: easy to find and safe to attach to a bug report.
+        var sessionLogDirectory = Path.Combine(
+            new SystemService().GetStorageDirectory().Value, "launcher-logs");
+        Directory.CreateDirectory(sessionLogDirectory);
+        ProgressService.CleanupSessionLogs(sessionLogDirectory);
+
+        var sessionLogFile = Path.Combine(
+            sessionLogDirectory, $"{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.log");
+        ProgressService.ConfigureSessionLog(sessionLogDirectory, sessionLogFile);
+
         Log.Logger = new LoggerConfiguration()
             .MinimumLevel.Information()
             .MinimumLevel.Override("Microsoft", Serilog.Events.LogEventLevel.Warning)
             .Enrich.FromLogContext()
             .WriteTo.Console(outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj}{NewLine}{Exception}")
             .WriteTo.File(
-                path: "logs/launcher-.log",
+                path: Path.Combine(logDirectory, "launcher-.log"),
                 outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj}{NewLine}{Exception}",
                 rollingInterval: RollingInterval.Day,
                 retainedFileCountLimit: 7,
                 fileSizeLimitBytes: 10 * 1024 * 1024,
-                rollOnFileSizeLimit: true)
+                rollOnFileSizeLimit: true,
+                flushToDiskInterval: TimeSpan.FromSeconds(1))
+            .WriteTo.File(
+                path: sessionLogFile,
+                outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj}{NewLine}{Exception}",
+                flushToDiskInterval: TimeSpan.FromSeconds(1))
             .CreateLogger();
+
+        CrashReporter.Initialize(logDirectory);
+
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            var exception = e.ExceptionObject as Exception;
+            CrashReporter.ReportFatal(exception, exception == null
+                ? $"Необработанное исключение: {e.ExceptionObject}"
+                : "Необработанное исключение");
+
+            // The process is going down: make sure the fatal entry reached the log file.
+            Log.CloseAndFlush();
+        };
+
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            Log.Error(e.Exception, "Unobserved task exception");
+            e.SetObserved();
+        };
 
         try
         {
             Log.Information("Starting UnderMine Launcher");
-
-            var config = new ConfigurationBuilder()
-                .SetBasePath(AppContext.BaseDirectory)
-                .AddJsonFile("appsettings.json", optional: true, reloadOnChange: true)
-                .AddEnvironmentVariables()
-                .Build();
 
             // Build DI container
             Host = Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder(args)
@@ -69,6 +112,13 @@ class Program
                             BaseAddress = new Uri(contextData.BaseUrl),
                             Timeout = TimeSpan.FromSeconds(30)
                         };
+
+                        var launcherVersion = string.IsNullOrWhiteSpace(ThisAssembly.Git.BaseTag)
+                            ? "dev"
+                            : ThisAssembly.Git.BaseTag;
+                        client.DefaultRequestHeaders.TryAddWithoutValidation("X-Launcher-Version", launcherVersion);
+                        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $"UnderMineLauncher/{launcherVersion}");
+
                         return client;
                     });
 
@@ -76,29 +126,24 @@ class Program
                     services.AddSingleton<SystemService>();
                     services.AddSingleton<ProgressService>();
                     services.AddSingleton<ProfileManager>();
+                    services.AddSingleton<SessionStore>();
+                    services.AddSingleton<ServerListCache>();
                     services.AddSingleton<AuthService>();
                     services.AddSingleton<UserClient>();
                     services.AddSingleton<ClientSyncService>();
                     services.AddSingleton<ProcessLauncher>();
                     services.AddSingleton<JavaRuntimeService>();
                     services.AddSingleton<InstallGame>();
+                    services.AddTransient<UnderMine.IU.AuthWindow>();
                     services.AddLogging();
                 })
                 .Build();
 
-            // Resolve services
-            var contextData = Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<ContextData>>().Value;
-            var progressService = Services.GetRequiredService<ProgressService>();
-            var authService = Services.GetRequiredService<AuthService>();
-            var userClient = Services.GetRequiredService<UserClient>();
-            var installGame = Services.GetRequiredService<InstallGame>();
-
-            VelopackApp.Build().Run();
             BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         }
         catch (Exception ex)
         {
-            Log.Fatal(ex, "Application terminated unexpectedly");
+            CrashReporter.ReportFatal(ex, "Приложение аварийно завершилось при запуске");
         }
         finally
         {

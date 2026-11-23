@@ -8,7 +8,7 @@
 		xmlns:controls="clr-namespace:UnderMine.IU.Controls;assembly=UnderMineLauncher"
 		mc:Ignorable="d"
 		x:Class="UnderMine.IU.MenuWindow"
-		RenderOptions.BitmapInterpolationMode="MediumQuality"
+		RenderOptions.BitmapInterpolationMode="HighQuality"
 		UseLayoutRounding="True"
 		Width="1177" Height="662"
 		CanResize="False"
@@ -33,6 +33,32 @@
 			<Setter Property="VerticalAlignment" Value="Center"/>
 			<Setter Property="FontSize" Value="14"/>
 			<Setter Property="Foreground" Value="White"/>
+		</Style>
+		<!-- Единый стиль иконок меню: заливочные и линейные варианты.
+		     Вектор рендерится чётко на любом DPI. -->
+		<Style Selector="Path.MenuIcon">
+			<Setter Property="Width" Value="20"/>
+			<Setter Property="Height" Value="20"/>
+			<Setter Property="Stretch" Value="Uniform"/>
+			<Setter Property="Fill" Value="#FFFFFF"/>
+			<Setter Property="VerticalAlignment" Value="Center"/>
+		</Style>
+		<Style Selector="Path.MenuIconStroke">
+			<Setter Property="Width" Value="20"/>
+			<Setter Property="Height" Value="20"/>
+			<Setter Property="Stretch" Value="Uniform"/>
+			<Setter Property="Stroke" Value="#FFFFFF"/>
+			<Setter Property="StrokeThickness" Value="1.8"/>
+			<Setter Property="StrokeLineCap" Value="Round"/>
+			<Setter Property="StrokeJoin" Value="Round"/>
+			<Setter Property="VerticalAlignment" Value="Center"/>
+		</Style>
+		<Style Selector="Path.MutedIcon">
+			<Setter Property="Width" Value="20"/>
+			<Setter Property="Height" Value="20"/>
+			<Setter Property="Stretch" Value="Uniform"/>
+			<Setter Property="Fill" Value="#D0D0D0"/>
+			<Setter Property="VerticalAlignment" Value="Center"/>
 		</Style>
 		<Style Selector="Panel.ContentPage">
 			<Setter Property="HorizontalAlignment" Value="Right"/>
@@ -93,30 +119,37 @@
 					<StackPanel Grid.Row="1" Spacing="15" Margin="40,40,0,0" VerticalAlignment="Center">
 						<RadioButton x:Name="ServerSelectionButton" Click="ServerSelectionButton_OnClick" GroupName="MenuGroup" Classes="menu-btn" IsChecked="True">
 							<StackPanel Orientation="Horizontal" Spacing="10">
-								<Image Source="avares://UnderMineLauncher/Assets/Images/servers.jpg" Width="20" Height="20" />
+								<Path Classes="MenuIcon" Data="{StaticResource IconServer}" />
 								<TextBlock Text="Servers" />
 							</StackPanel>
 						</RadioButton>
 
 						<RadioButton x:Name="ProfileButton" Click="ProfileButton_OnClick" GroupName="MenuGroup" Classes="menu-btn">
 							<StackPanel Orientation="Horizontal" Spacing="10">
-								<Image Source="avares://UnderMineLauncher/Assets/Images/profile.jpg" Width="20" Height="20" />
+								<Path Classes="MenuIcon" Data="{StaticResource IconAccount}" />
 								<TextBlock Text="Profile" />
 							</StackPanel>
 						</RadioButton>
 
 						<RadioButton x:Name="SettingsButton" Click="SettingsButton_OnClick" GroupName="MenuGroup" Classes="menu-btn">
 							<StackPanel Orientation="Horizontal" Spacing="10">
-								<Image Source="avares://UnderMineLauncher/Assets/Images/settings.jpg" Width="20" Height="20" />
+								<Path Classes="MenuIconStroke" Data="{StaticResource IconCog}" />
 								<TextBlock Text="Settings" />
 							</StackPanel>
 						</RadioButton>
 
 						<Panel Height="30"/>
 
+						<RadioButton x:Name="LogoutButton" Click="LogoutButton_OnClick" GroupName="MenuGroup" Classes="menu-btn">
+							<StackPanel Orientation="Horizontal" Spacing="10">
+								<Path Classes="MenuIcon" Data="{StaticResource IconLogout}" />
+								<TextBlock Text="Sign out" />
+							</StackPanel>
+						</RadioButton>
+
 						<RadioButton x:Name="ExitButton" Click="ExitButton_OnClick" GroupName="MenuGroup" Classes="menu-btn">
 							<StackPanel Orientation="Horizontal" Spacing="10">
-								<Image Source="avares://UnderMineLauncher/Assets/Images/exit.jpg" Width="20" Height="20" />
+								<Path Classes="MenuIconStroke" Data="{StaticResource IconClose}" Stretch="None" />
 								<TextBlock Text="Exit" />
 							</StackPanel>
 						</RadioButton>
@@ -128,12 +161,11 @@
 					<StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,20,30,0" Spacing="10" ZIndex="10">
 						<Border Width="200" Height="65" Background="#222222" CornerRadius="15">
 							<Grid ColumnDefinitions="Auto,*" Margin="10">
-								<Border Grid.Column="0" Width="40" Height="40" CornerRadius="20" ClipToBounds="True">
-									<Border.Background>
-										<ImageBrush Source="avares://UnderMineLauncher/Assets/Images/profile.jpg" Stretch="UniformToFill"/>
-									</Border.Background>
+								<Border Grid.Column="0" Width="40" Height="40" CornerRadius="20" Background="#2E2E2E" ClipToBounds="True">
+									<Path Classes="MutedIcon" Data="{StaticResource IconAccount}" Width="22" Height="22"
+									      HorizontalAlignment="Center" VerticalAlignment="Center"/>
 								</Border>
-								<Label x:Name="UsernameLabel" Grid.Column="1" Classes="LiteLabel" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="8,0,0,0" FontSize="16"/>
+								<TextBlock x:Name="UsernameLabel" Grid.Column="1" Classes="Nickname" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="8,0,0,0"/>
 							</Grid>
 						</Border>
 					</StackPanel>
@@ -186,6 +218,9 @@
 									<Button x:Name="DefaultButton" Click="DefaultButton_OnClick" Classes="menu-btn" Width="158" Height="45" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Background="#333">
 										<TextBlock Text="Default" />
 									</Button>
+									<Button x:Name="OpenLogsButton" Click="OpenLogsButton_OnClick" Classes="menu-btn" Width="158" Height="45" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Background="#333">
+										<TextBlock Text="Open logs" />
+									</Button>
 								</StackPanel>
 							</Grid>
 						</Border>
@@ -194,7 +229,54 @@
 					<Panel x:Name="ProfilePanel" Classes="ContentPage" IsVisible="False">
 						<Border>
 							<ScrollViewer>
-								<TextBlock x:Name="ProfileTextBlock" Margin="20" Classes="NewsTitle" TextWrapping="Wrap" Foreground="#FFFFFF" />
+								<StackPanel Margin="25,20,25,20" Spacing="20">
+									<!-- Шапка профиля -->
+									<StackPanel Orientation="Horizontal" Spacing="15">
+										<Border Width="64" Height="64" CornerRadius="32" Background="#2E2E2E">
+											<Path Classes="MutedIcon" Data="{StaticResource IconAccount}" Width="34" Height="34"
+											      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+										</Border>
+										<StackPanel VerticalAlignment="Center" Spacing="5">
+											<TextBlock x:Name="ProfileUsername" Classes="Nickname" FontSize="24"/>
+											<Border x:Name="ProfileRoleBadge" Background="#3A3A3A" CornerRadius="6" Padding="10,3" HorizontalAlignment="Left">
+												<TextBlock x:Name="ProfileRoleText" Foreground="#E76F2A" FontSize="12" FontWeight="SemiBold"/>
+											</Border>
+										</StackPanel>
+									</StackPanel>
+
+									<!-- Статистика -->
+									<StackPanel Spacing="12">
+										<Label Content="Статистика" Classes="LiteTitle" FontSize="20" Padding="0"/>
+										<Grid ColumnDefinitions="*,*,*">
+											<Border Classes="Card" Padding="18,16" Margin="0,0,10,0">
+												<StackPanel Spacing="6">
+													<TextBlock Text="Игровое время" Foreground="#C9C9C9" FontSize="12"/>
+													<Label x:Name="ProfilePlayTime" Classes="LiteTitle" FontSize="22" Padding="0"/>
+												</StackPanel>
+											</Border>
+											<Border Grid.Column="1" Classes="Card" Padding="18,16" Margin="5,0,5,0">
+												<StackPanel Spacing="6">
+													<TextBlock Text="Убийства" Foreground="#C9C9C9" FontSize="12"/>
+													<Label x:Name="ProfileKills" Classes="LiteTitle" FontSize="22" Padding="0"/>
+												</StackPanel>
+											</Border>
+											<Border Grid.Column="2" Classes="Card" Padding="18,16" Margin="10,0,0,0">
+												<StackPanel Spacing="6">
+													<TextBlock Text="Смерти" Foreground="#C9C9C9" FontSize="12"/>
+													<Label x:Name="ProfileDeaths" Classes="LiteTitle" FontSize="22" Padding="0"/>
+												</StackPanel>
+											</Border>
+										</Grid>
+									</StackPanel>
+
+									<!-- UUID -->
+									<Border Classes="Card" Padding="18,14">
+										<StackPanel Spacing="6">
+											<TextBlock Text="UUID" Foreground="#C9C9C9" FontSize="12"/>
+											<TextBlock x:Name="ProfileUuid" Foreground="#FFFFFF" FontSize="13" TextWrapping="Wrap"/>
+										</StackPanel>
+									</Border>
+								</StackPanel>
 							</ScrollViewer>
 						</Border>
 					</Panel>
@@ -202,17 +284,17 @@
 					<Panel x:Name="PlayServer" Classes="ContentPage" IsVisible="False">
 						<Border>
 							<Grid RowDefinitions="Auto, *, Auto" Margin="25">
-								<Grid Grid.Row="0" ColumnDefinitions="40, 2*, 1*, 1*, 80" Margin="15,0,15,10">
+								<Grid Grid.Row="0" ColumnDefinitions="40, 2*, 1*, 1*, 80" Margin="10,0,10,10">
 									<TextBlock Grid.Column="0" Text="ID" FontSize="11" Foreground="#C9C9C9" FontWeight="SemiBold"/>
 									<TextBlock Grid.Column="1" Text="SERVER NAME" FontSize="11" Foreground="#C9C9C9" FontWeight="SemiBold"/>
 									<TextBlock Grid.Column="2" Text="VERSION" FontSize="11" Foreground="#C9C9C9" FontWeight="SemiBold" HorizontalAlignment="Center"/>
 									<TextBlock Grid.Column="3" Text="LOADER" FontSize="11" Foreground="#C9C9C9" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-									<TextBlock Grid.Column="4" Text="PING" FontSize="11" Foreground="#C9C9C9" FontWeight="SemiBold" HorizontalAlignment="Right"/>
+									<TextBlock Grid.Column="4" Text="ADDRESS" FontSize="11" Foreground="#C9C9C9" FontWeight="SemiBold" HorizontalAlignment="Right"/>
 								</Grid>
 
 								<ListBox Grid.Row="1" x:Name="ServerListBox" Classes="ServerList">
 									<ListBox.ItemTemplate>										<DataTemplate x:DataType="models:ServerList">
-											<Border Background="Transparent" CornerRadius="8" Margin="0,2" Padding="10">
+											<Border Background="Transparent" CornerRadius="8" Margin="0,2">
 												<Grid ColumnDefinitions="40, 2*, 1*, 1*, 80">
 
 													<TextBlock Grid.Column="0"
@@ -222,17 +304,20 @@
 															   VerticalAlignment="Center"/>
 
 													<StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12">
-														<Image Source="avares://UnderMineLauncher/Assets/Images/servers.jpg" Width="20" Height="20" VerticalAlignment="Center"/>
+														<Path Classes="MutedIcon" Data="{StaticResource IconServer}" VerticalAlignment="Center"/>
 														<TextBlock Text="{Binding ServerName}" Foreground="White" FontWeight="Medium" VerticalAlignment="Center"/>
 													</StackPanel>
 
 													<TextBlock Grid.Column="2" Text="{Binding GameVersion}" Foreground="#5FD97A" HorizontalAlignment="Center" VerticalAlignment="Center"/>
 													<TextBlock Grid.Column="3" Text="{Binding LoaderType}" Foreground="#D0D0D0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
 
-													<StackPanel Grid.Column="4" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-														<TextBlock Text="{Binding IPAddress}" Foreground="#5FD97A" VerticalAlignment="Center" FontSize="12"/>
-														<Rectangle Fill="#4CAF50" Width="3" Height="12" VerticalAlignment="Center" RadiusX="1" RadiusY="1"/>
-													</StackPanel>
+													<TextBlock Grid.Column="4"
+													           Text="{Binding IPAddress}"
+													           Foreground="#C0C0C0"
+													           HorizontalAlignment="Right"
+													           VerticalAlignment="Center"
+													           FontSize="12"
+													           TextTrimming="CharacterEllipsis"/>
 												</Grid>
 											</Border>
 										</DataTemplate>
@@ -256,14 +341,16 @@
 			</Grid>
 		</Border>
 
-		<Panel x:Name="ProgressBar" IsVisible="False" Width="275" Height="65" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,15,0,0" ZIndex="100">
+		<Panel x:Name="ProgressBar" IsVisible="False" Width="290" Height="65" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,15,0,0" ZIndex="100">
 			<Border Background="#222222" CornerRadius="15">
 				<Grid ColumnDefinitions="Auto, *" Margin="15,0">
 					<Grid Grid.Column="0" Width="43" Height="43" VerticalAlignment="Center">
 						<logger:ProgressView x:Name="Loader" ZIndex="1" />
-						<TextBlock x:Name="PercentText" Text="0%" FontSize="10" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" ZIndex="10"/>
+						<TextBlock x:Name="PercentText" Text="0%" FontSize="12" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" ZIndex="10"/>
 					</Grid>
-					<Label x:Name="LogBox" Grid.Column="1" VerticalAlignment="Center" Margin="15,0,0,0" FontSize="14" Classes="LiteLabel" Content="Loading..."/>
+					<TextBlock x:Name="LogBox" Grid.Column="1" VerticalAlignment="Center" Margin="15,0,0,0" FontSize="13"
+					           Text="Loading..." TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+					           Foreground="#E8E8E8" MaxWidth="210"/>
 				</Grid>
 			</Border>
 		</Panel>

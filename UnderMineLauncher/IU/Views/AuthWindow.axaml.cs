@@ -1,6 +1,7 @@
 ﻿using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using System;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -18,16 +19,23 @@ public partial class AuthWindow : Window
     private readonly ProgressService _reporter;
     private readonly ContextData _contextData;
     private readonly InstallGame _installGame;
-    private readonly ProfileManager _userData;
+    private readonly SessionStore _session;
+    private readonly UserClient _userClient;
+    private readonly ProcessLauncher _processLauncher;
+    private readonly ServerListCache _serverCache;
     private readonly ILogger<AuthWindow> _logger;
     private readonly ILoggerFactory _loggerFactory;
+    private bool _autoLoginInProgress;
 
     public AuthWindow(
         AuthService authService,
         ProgressService reporter,
         ContextData contextData,
         InstallGame installGame,
-        ProfileManager userData,
+        SessionStore session,
+        UserClient userClient,
+        ProcessLauncher processLauncher,
+        ServerListCache serverCache,
         ILoggerFactory loggerFactory)
     {
         InitializeComponent();
@@ -36,19 +44,78 @@ public partial class AuthWindow : Window
         _reporter = reporter;
         _contextData = contextData;
         _installGame = installGame;
-        _userData = userData;
+        _session = session;
+        _userClient = userClient;
+        _processLauncher = processLauncher;
+        _serverCache = serverCache;
         _loggerFactory = loggerFactory;
         _logger = loggerFactory.CreateLogger<AuthWindow>();
 
         _ = InitAsync();
 
         PassBox.PasswordChar = '•';
+        RegPassBox.PasswordChar = '•';
+        ConfPassBox.PasswordChar = '•';
     }
 
     private async Task InitAsync()
     {
         await LoadUserSettings();
         ShowVersion();
+        await TryAutoLoginAsync();
+    }
+
+    private async Task TryAutoLoginAsync()
+    {
+        if (_autoLoginInProgress)
+            return;
+
+        _autoLoginInProgress = true;
+
+        try
+        {
+            var session = await _session.LoadAsync();
+            if (session == null)
+                return;
+
+            if (!await _authService.ValidateToken(session.Token))
+            {
+                _session.Clear();
+                _logger.LogInformation("Stored session is no longer valid; showing login");
+                return;
+            }
+
+            var result = new LoginResult
+            {
+                Success = true,
+                Token = session.Token,
+                UserId = session.UserId,
+                Login = session.Login
+            };
+
+            _logger.LogInformation("Restored session for {Login}", session.Login);
+            OpenMainWindow(result);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Auto-login failed; showing login");
+        }
+        finally
+        {
+            _autoLoginInProgress = false;
+        }
+    }
+
+    private void OpenMainWindow(LoginResult result)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            var secondWindow = new MenuWindow(
+                _contextData, result, _reporter, _installGame, _userClient, _processLauncher, _serverCache,
+                _session, _loggerFactory.CreateLogger<MenuWindow>());
+            secondWindow.Show();
+            Close();
+        });
     }
 
     private void ShowVersion() => Version.Content = $"{ThisAssembly.Git.BaseTag}";
@@ -57,83 +124,129 @@ public partial class AuthWindow : Window
     {
         SetUIEnabled(false);
 
-        var username = LogBox.Text;
-        var password = PassBox.Text;
-
-        var validation = ValidateInput(username, password);
-        if (!validation.Success)
+        try
         {
-            ShowError(validation.ErrorMessage);
-            SetUIEnabled(true);
-            return;
-        }
+            var username = LogBox.Text ?? string.Empty;
+            var password = PassBox.Text ?? string.Empty;
 
-        var result = await _authService.Login(username, password);
-
-        if (result.Success)
-        {
-            if (SaveUserBox.IsChecked == true && _userData != null)
+            var validation = ValidateInput(username, password);
+            if (!validation.Success)
             {
-                _userData.Username = username;
-                _userData.SaveUser = true;
-                await _userData.Save();
+                ShowError(validation.ErrorMessage);
+                SetUIEnabled(true);
+                return;
             }
 
-            var secondWindow = new MenuWindow(_contextData, result, _reporter, _installGame, _loggerFactory.CreateLogger<MenuWindow>());
-            secondWindow.Show();
-            this.Close();
+            var result = await _authService.Login(username, password);
+
+            if (result.Success)
+            {
+                var profile = await ProfileManager.Load();
+
+                if (SaveUserBox.IsChecked == true)
+                {
+                    profile.Username = username;
+                    profile.SaveUser = true;
+                    profile.Password = password;
+                }
+                else
+                {
+                    profile.Username = string.Empty;
+                    profile.SaveUser = false;
+                    profile.Password = null;
+                }
+
+                await profile.Save();
+
+                try
+                {
+                    await _session.SaveAsync(result);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Could not persist the login session");
+                }
+
+                OpenMainWindow(result);
+            }
+            else
+            {
+                ShowError(result.ErrorMessage);
+                SetUIEnabled(true);
+            }
         }
-        else
+        catch (Exception ex)
         {
-            ShowError(result.ErrorMessage);
+            _logger.LogError(ex, "Unexpected login error");
+            ShowError("Login failed: " + ex.Message);
             SetUIEnabled(true);
         }
     }
 
     private LoginResult ValidateInput(string? user, string? pass)
     {
+        // Login must not be stricter than the server: accounts created through other clients
+        // may have usernames/passwords that do not match the current registration policy.
         if (string.IsNullOrWhiteSpace(user) || string.IsNullOrWhiteSpace(pass))
             return new LoginResult { ErrorMessage = "Fill in all fields" };
 
-        if (user.Length < 3 || pass.Length < 6)
-            return new LoginResult { ErrorMessage = "Data too short" };
-
-        if (!Regex.IsMatch(user, @"^[a-zA-Z0-9]+$"))
-            return new LoginResult { ErrorMessage = "Use only Latin letters and numbers" };
-
         return new LoginResult { Success = true };
+    }
+
+    /// <summary>
+    /// Mirrors the server-side PasswordPolicy: BCrypt only uses the first 72 bytes, so both
+    /// limits are checked here to avoid a confusing round-trip error.
+    /// </summary>
+    private static string? ValidatePassword(string password)
+    {
+        if (password.Length < 8)
+            return "Password must be at least 8 characters long.";
+
+        if (System.Text.Encoding.UTF8.GetByteCount(password) > 72)
+            return "Password is too long (max 72 bytes).";
+
+        return null;
     }
 
     private async void RegButton_OnClick(object? sender, RoutedEventArgs e)
     {
         SetUIEnabled(false);
 
-        var username = RegLogBox.Text;
-        var password = RegPassBox.Text;
-        var confirmPassword = ConfPassBox.Text;
-
-        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
+        try
         {
-            ShowError("Fill in all fields");
-            SetUIEnabled(true);
-            return;
-        }
+            var username = RegLogBox.Text ?? string.Empty;
+            var password = RegPassBox.Text ?? string.Empty;
+            var confirmPassword = ConfPassBox.Text ?? string.Empty;
 
-        var result = await RegistrationMetod(username, password, confirmPassword);
+            if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
+            {
+                ShowError("Fill in all fields");
+                return;
+            }
 
-        if (!result.Success)
-        {
-            ShowError(result.ErrorMessage);
-        }
-        else
-        {
+            var result = await RegistrationMetod(username, password, confirmPassword);
+
+            if (!result.Success)
+            {
+                ShowError(result.ErrorMessage);
+                return;
+            }
+
             ShowSuccess("Registration successful!");
 
             await Task.Delay(1000);
+            LogBox.Text = username;
             LoginButton_OnClick(null, null);
         }
-
-        SetUIEnabled(true);
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Unexpected registration error");
+            ShowError("Registration failed: " + ex.Message);
+        }
+        finally
+        {
+            SetUIEnabled(true);
+        }
     }
 
     public async Task<LoginResult> RegistrationMetod(string username, string password, string confirmPassword)
@@ -148,14 +261,20 @@ public partial class AuthWindow : Window
             return new LoginResult { Success = false, ErrorMessage = "Passwords do not match." };
         }
 
-        if (password.Length < 6 || username.Length < 3)
+        if (username.Length < 3 || username.Length > 16)
         {
-            return new LoginResult { Success = false, ErrorMessage = "Nickname or password too short." };
+            return new LoginResult { Success = false, ErrorMessage = "Username must be 3–16 characters long." };
         }
 
-        if (!Regex.IsMatch(username, @"^[a-zA-Z0-9]+$") || !Regex.IsMatch(password, @"^[a-zA-Z0-9]+$"))
+        if (!Regex.IsMatch(username, @"^[a-zA-Z0-9]+$"))
         {
-            return new LoginResult { Success = false, ErrorMessage = "You are using invalid characters. Only Latin letters and numbers are allowed." };
+            return new LoginResult { Success = false, ErrorMessage = "Invalid characters. Use only Latin letters and numbers in the username." };
+        }
+
+        var passwordError = ValidatePassword(password);
+        if (passwordError != null)
+        {
+            return new LoginResult { Success = false, ErrorMessage = passwordError };
         }
 
         var result = await _authService.Register(username, password);
@@ -172,55 +291,55 @@ public partial class AuthWindow : Window
         {
             SaveUserBox.IsChecked = true;
             LogBox.Text = loaded.Username;
+            PassBox.Text = loaded.Password;
         }
     }
 
     private async void SaveUserBox_OnChecked(object? sender, RoutedEventArgs e)
     {
+        var profile = await ProfileManager.Load();
+
         if (SaveUserBox.IsChecked == true)
         {
             var username = LogBox.Text;
+            var password = PassBox.Text;
 
             if (!string.IsNullOrEmpty(username))
             {
-                if (_userData != null)
-                {
-                    _userData.Username = username;
-                    _userData.SaveUser = true;
-                    await _userData.Save();
-                }
+                profile.Username = username;
+                profile.SaveUser = true;
+                if (!string.IsNullOrEmpty(password))
+                    profile.Password = password;
+                await profile.Save();
             }
         }
         else
         {
-            _userData!.SaveUser = false;
-            _userData.Username = string.Empty;
-            await _userData.Save();
+            profile.SaveUser = false;
+            profile.Username = string.Empty;
+            profile.Password = null;
+            await profile.Save();
         }
     }
 
-    private void LoginButton_OnClick(object? sender, RoutedEventArgs e)
+    private void LoginButton_OnClick(object? sender, RoutedEventArgs? e)
     {
         RegPanel.IsVisible = false;
         LogPanel.IsVisible = true;
+
+        // Move focus off the hidden toggle button so its focus adorner is not left behind.
+        LogBox.Focus();
     }
 
     private void Registration_OnClick(object? sender, RoutedEventArgs e)
     {
         RegPanel.IsVisible = true;
         LogPanel.IsVisible = false;
+
+        RegLogBox.Focus();
     }
 
-    private void CloseButton_OnClick(object? sender, RoutedEventArgs e)
-    {
-        RegPanel.IsVisible = false;
-        LogPanel.IsVisible = true;
-    }
-
-    private void NavigateToMainWindow()
-    {
-        AgreementPanel.IsVisible = false;
-    }
+    private void CloseButton_OnClick(object? sender, RoutedEventArgs e) => Close();
 
     private async void ShowError(string? msg)
     {
@@ -238,27 +357,13 @@ public partial class AuthWindow : Window
         }
     }
 
-    private async void AcceptButton_OnClick(object? sender, RoutedEventArgs e)
-    {
-        if (AgreementCheckBox.IsChecked == true)
-        {
-            var userData = await ProfileManager.Load();
-            if (userData != null) NavigateToMainWindow();
-        }
-    }
-
-    private async void RefusalButton_OnClick(object? sender, RoutedEventArgs e)
-    {
-        CloseApplication();
-    }
-
     private void SetUIEnabled(bool enabled)
     {
         AuthButton.IsEnabled = enabled;
         RegButton.IsEnabled = enabled;
+        LoginButton.IsEnabled = enabled;
+        Registration.IsEnabled = enabled;
     }
-
-    private void LogBox_OnTextInput(object? sender, TextInputEventArgs e) { }
 
     private void ShowPassBox_OnChecked(object? sender, RoutedEventArgs e)
     {
@@ -276,5 +381,4 @@ public partial class AuthWindow : Window
         }
     }
 
-    private void CloseApplication() => Environment.Exit(0);
 }

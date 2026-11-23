@@ -5,26 +5,29 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using UnderMine.Core.Game;
 using UnderMine.Core.Network;
 using UnderMine.Models;
 using UnderMine.Services;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace UnderMine.IU;
 
 public partial class MenuWindow : Window
 {
-    private static readonly System.Net.Http.HttpClient _sharedHttpClient = new();
-
     private int ServerId { get; set; }
     private readonly ContextData _contextData;
     private readonly LoginResult _loginResult;
     private readonly ProgressService _reporter;
     private readonly UserClient _apiService;
     private readonly InstallGame _installGame;
+    private readonly ProcessLauncher _processLauncher;
+    private readonly ServerListCache _serverCache;
+    private readonly SessionStore _session;
     private ProfileManager _userData = null!;
     private readonly ILogger<MenuWindow> _logger;
 
@@ -33,7 +36,16 @@ public partial class MenuWindow : Window
     private CancellationTokenSource? _installCts;
     private bool _isInstalling;
 
-    public MenuWindow(ContextData contextData, LoginResult loginResult, ProgressService reporter, InstallGame installGame, ILogger<MenuWindow> logger)
+    public MenuWindow(
+        ContextData contextData,
+        LoginResult loginResult,
+        ProgressService reporter,
+        InstallGame installGame,
+        UserClient apiService,
+        ProcessLauncher processLauncher,
+        ServerListCache serverCache,
+        SessionStore session,
+        ILogger<MenuWindow> logger)
     {
         InitializeComponent();
 
@@ -41,9 +53,13 @@ public partial class MenuWindow : Window
         _loginResult = loginResult;
         _installGame = installGame;
         _reporter = reporter;
+        _apiService = apiService;
+        _processLauncher = processLauncher;
+        _serverCache = serverCache;
+        _session = session;
         _logger = logger;
 
-        _apiService = new UserClient(_sharedHttpClient, _contextData, _reporter);
+        _processLauncher.GameExited += OnGameExited;
 
         _reporter.OnLog += UpdateConsoleLabel;
         _reporter.OnProgressUpdate += UpdateProgress;
@@ -52,6 +68,21 @@ public partial class MenuWindow : Window
         PlayServer.IsVisible = true; // Servers — стартовая вкладка, показываем её сразу
 
         _ = InitWindowAsync();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        // Сервисы — синглтоны: обязательно отписываемся, иначе закрытые окна
+        // продолжают получать события (утечка и обращения к мёртвому UI).
+        _processLauncher.GameExited -= OnGameExited;
+        _reporter.OnLog -= UpdateConsoleLabel;
+        _reporter.OnProgressUpdate -= UpdateProgress;
+
+        _installCts?.Cancel();
+        _installCts?.Dispose();
+        _installCts = null;
+
+        base.OnClosed(e);
     }
 
     private async void ShowError(string? msg)
@@ -94,12 +125,54 @@ public partial class MenuWindow : Window
             if (_userInfo == null)
                 throw new InvalidOperationException("User data not received.");
 
-            UsernameLabel.Content = _userInfo.Username;
+            UsernameLabel.Text = _userInfo.Username;
+
+            try
+            {
+                var stats = await _apiService.GetUserStatistics(_loginResult, CancellationToken.None);
+                PopulateProfile(stats);
+            }
+            catch (Exception ex)
+            {
+                // Profile stats are optional; keep the username/UUID card usable.
+                _logger.LogWarning(ex, "Could not load player statistics");
+                PopulateProfile(_userInfo);
+            }
         }
         catch (Exception ex)
         {
             HandleException("Error loading user data", ex);
         }
+    }
+
+    private void PopulateProfile(UserProfileDto profile)
+    {
+        ProfileUsername.Text = profile.RealName;
+        ProfileRoleText.Text = string.IsNullOrWhiteSpace(profile.Role) ? "Игрок" : profile.Role;
+        ProfileUuid.Text = profile.Uuid.ToString();
+        ProfilePlayTime.Content = FormatPlayTime(profile.Statistics?.PlayTime ?? 0);
+        ProfileKills.Content = (profile.Statistics?.Murders ?? 0).ToString("N0");
+        ProfileDeaths.Content = (profile.Statistics?.Deaths ?? 0).ToString("N0");
+    }
+
+    private void PopulateProfile(UserDto user)
+    {
+        ProfileUsername.Text = user.Username;
+        ProfileRoleText.Text = "Игрок";
+        ProfileUuid.Text = user.Uuid.ToString();
+        ProfilePlayTime.Content = "—";
+        ProfileKills.Content = "—";
+        ProfileDeaths.Content = "—";
+    }
+
+    private static string FormatPlayTime(int totalMinutes)
+    {
+        if (totalMinutes < 60)
+            return $"{totalMinutes} мин";
+
+        var hours = totalMinutes / 60;
+        var minutes = totalMinutes % 60;
+        return minutes > 0 ? $"{hours} ч {minutes} мин" : $"{hours} ч";
     }
 
     private void ProfileButton_OnClick(object? sender, RoutedEventArgs e)
@@ -127,18 +200,12 @@ public partial class MenuWindow : Window
         PlayServer.IsVisible = false;
     }
 
-    private void CancelButton_OnClick(object? sender, RoutedEventArgs e)
-    {
-        ProfilePanel.IsVisible = false;
-        SettingsPanel.IsVisible = false;
-        PlayServer.IsVisible = false;
-    }
-
     private async Task LoadServerList()
     {
         try
         {
             var serverLists = await _apiService.GetServerList(_loginResult, CancellationToken.None);
+            await _serverCache.SaveAsync(serverLists);
 
             Dispatcher.UIThread.Post(() =>
             {
@@ -148,8 +215,22 @@ public partial class MenuWindow : Window
         }
         catch (Exception ex)
         {
-            HandleException("Error loading server list", ex);
-            EmptyServersText.IsVisible = true;
+            var cached = await _serverCache.LoadAsync();
+            if (cached != null)
+            {
+                _logger.LogWarning(ex, "Server list unavailable; using cached list");
+                Dispatcher.UIThread.Post(() =>
+                {
+                    ServerListBox.ItemsSource = cached;
+                    EmptyServersText.IsVisible = cached.Count == 0;
+                });
+                ShowError("Server is unavailable. Showing the cached server list.");
+            }
+            else
+            {
+                HandleException("Error loading server list", ex);
+                EmptyServersText.IsVisible = true;
+            }
         }
     }
 
@@ -159,6 +240,12 @@ public partial class MenuWindow : Window
         if (_isInstalling)
         {
             CancelInstall();
+            return;
+        }
+
+        if (_processLauncher.IsRunning)
+        {
+            ShowError("The game is already running.");
             return;
         }
 
@@ -202,7 +289,8 @@ public partial class MenuWindow : Window
                 parsedId,
                 _userInfo,
                 options,
-                _installCts.Token);
+                _installCts.Token,
+                selectedServer.ServerName);
 
             if (launchResult)
                 ShowSuccess($"{selectedServer.ServerName} launched!");
@@ -229,7 +317,7 @@ public partial class MenuWindow : Window
         ProgressBar.IsVisible = true;
         Loader.Progress = 0;
         PercentText.Text = "0%";
-        LogBox.Content = "Preparing...";
+        LogBox.Text = "Preparing...";
     }
 
     private void EndInstallUI()
@@ -239,9 +327,31 @@ public partial class MenuWindow : Window
         _installCts = null;
 
         SetNavigationEnabled(true);
-        PlayButton.IsEnabled = true;
-        PlayButton.Content = "PLAY";
         ProgressBar.IsVisible = false;
+
+        if (_processLauncher.IsRunning)
+        {
+            PlayButton.Content = "RUNNING";
+            PlayButton.IsEnabled = false;
+        }
+        else
+        {
+            PlayButton.IsEnabled = true;
+            PlayButton.Content = "PLAY";
+        }
+    }
+
+    private void OnGameExited(int exitCode)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_isInstalling)
+                return;
+
+            PlayButton.Content = "PLAY";
+            PlayButton.IsEnabled = true;
+            ShowSuccess($"Game exited (code {exitCode}).");
+        });
     }
 
     private void CancelInstall()
@@ -250,7 +360,7 @@ public partial class MenuWindow : Window
 
         PlayButton.Content = "CANCELING...";
         PlayButton.IsEnabled = false;
-        LogBox.Content = "Cancelling...";
+        LogBox.Text = "Cancelling...";
     }
 
     /// <summary>Receives 0..100 install progress and updates the overlay.</summary>
@@ -262,10 +372,8 @@ public partial class MenuWindow : Window
         PercentText.Text = $"{(int)Math.Round(value)}%";
 
         if (!string.IsNullOrWhiteSpace(message))
-            LogBox.Content = message;
+            LogBox.Text = message;
     }
-
-    private void SelectButton_OnClick(object? sender, RoutedEventArgs e) { }
 
     private async Task LoadSettingsAsync()
     {
@@ -371,15 +479,43 @@ public partial class MenuWindow : Window
         ShowSuccess("Settings reset to defaults.");
     }
 
+    private void OpenLogsButton_OnClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var directory = _reporter.LogDirectory;
+
+            if (!Directory.Exists(directory))
+            {
+                ShowError("The log folder does not exist yet. Launch the game once and try again.");
+                return;
+            }
+
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = directory,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            HandleException("Could not open the log folder", ex);
+        }
+    }
+
     private async void JavaPathBrowseButton_OnClick(object? sender, RoutedEventArgs e)
     {
-        var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
-        if (storage != null)
+        try
         {
+            var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
+            if (storage == null)
+                return;
+
             var result = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
             {
                 Title = "Select Java executable",
                 AllowMultiple = false,
+                SuggestedStartLocation = await ResolveStartFolderAsync(storage, JavaPathTextBox.Text),
                 FileTypeFilter = new[] { new FilePickerFileType("Java Executable") { Patterns = new[] { "java.exe", "javaw.exe" } } }
             });
 
@@ -387,6 +523,10 @@ public partial class MenuWindow : Window
             {
                 JavaPathTextBox.Text = result[0].Path.LocalPath;
             }
+        }
+        catch (Exception ex)
+        {
+            HandleException("Failed to select Java executable", ex);
         }
     }
 
@@ -437,7 +577,8 @@ public partial class MenuWindow : Window
             var result = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions
             {
                 Title = "Select the game installation folder",
-                AllowMultiple = false
+                AllowMultiple = false,
+                SuggestedStartLocation = await ResolveStartFolderAsync(storage, InstallationPath.Text)
             });
 
             if (result.Count > 0)
@@ -449,7 +590,41 @@ public partial class MenuWindow : Window
         }
     }
 
-    private void LogsSettings_OnClick(object? sender, RoutedEventArgs e) { }
+    /// <summary>
+    /// Открывает диалог в папке из текстового поля (путь установки/Java),
+    /// а если её нет — в папке хранения лаунчера. Иначе Windows показывает «Документы».
+    /// </summary>
+    private async Task<IStorageFolder?> ResolveStartFolderAsync(IStorageProvider storage, string? path)
+    {
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            try
+            {
+                var folder = await storage.TryGetFolderFromPathAsync(path);
+                if (folder != null) return folder;
+            }
+            catch { /* fall through to the default */ }
+        }
+
+        try
+        {
+            var defaultPath = _userData?.InstallationPath
+                ?? new SystemService().GetStorageDirectory().Value;
+            var folder = await storage.TryGetFolderFromPathAsync(defaultPath);
+            if (folder != null) return folder;
+        }
+        catch { /* ignore */ }
+
+        return null;
+    }
+
+    private void LogoutButton_OnClick(object? sender, RoutedEventArgs e)
+    {
+        _session.Clear();
+        var authWindow = Program.Services.GetRequiredService<AuthWindow>();
+        authWindow.Show();
+        Close();
+    }
 
     private void ExitButton_OnClick(object? sender, RoutedEventArgs e) => Close();
 }

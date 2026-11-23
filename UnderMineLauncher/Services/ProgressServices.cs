@@ -16,14 +16,13 @@ namespace UnderMine.Services
         public event Action<string>? OnLog;
         public event Action<string, double, string>? OnProgressUpdate;
 
-        private const int MaxLogFiles = 5;
+        private const int MaxSessionLogs = 10;
         private readonly TimeSpan _smoothDuration = TimeSpan.FromSeconds(0.5);
         private readonly double _updateIntervalMs = 20;
 
         private readonly List<string> _logHistory = new();
         private const int MaxHistoryItems = 50;
 
-        private readonly string _logFilePath;
         private readonly object _syncLock = new();
         private readonly SystemService _scanner;
         private readonly ILogger<ProgressService> _logger;
@@ -31,28 +30,44 @@ namespace UnderMine.Services
         private readonly Dictionary<string, (double Progress, double Weight)> _stages = new();
         private double _currentDisplayedProgress = 0;
 
+        /// <summary>Folder that contains one complete log file per launcher run.</summary>
+        public static string SessionLogDirectory { get; private set; } = string.Empty;
+
+        /// <summary>Full path to the log file of the current launcher run.</summary>
+        public static string SessionLogFile { get; private set; } = string.Empty;
+
+        /// <summary>Folder that contains one complete log file per launcher run.</summary>
+        public string LogDirectory => SessionLogDirectory;
+
+        /// <summary>Full path to the log file of the current launcher run.</summary>
+        public string LogFilePath => SessionLogFile;
+
+        /// <summary>
+        /// Called from <c>Program.Main</c> before Serilog is configured, so the per-session
+        /// file sink and the "Open logs" button point at the same file.
+        /// </summary>
+        public static void ConfigureSessionLog(string directory, string file)
+        {
+            SessionLogDirectory = directory;
+            SessionLogFile = file;
+        }
+
         public ProgressService(ILogger<ProgressService> logger)
         {
             _logger = logger;
             _scanner = new SystemService();
-            var pathService = new SystemService();
             var metadata = _scanner.Scan();
-
-            string baseStorage = pathService.GetStorageDirectory()?.Value ?? AppDomain.CurrentDomain.BaseDirectory;
-            string logsDirectory = Path.Combine(baseStorage, "launcher-logs");
-
-            if (!Directory.Exists(logsDirectory)) Directory.CreateDirectory(logsDirectory);
-            Task.Run(() => CleanupOldLogs(logsDirectory));
-
-            string fileName = $"{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.log";
-            _logFilePath = Path.Combine(logsDirectory, fileName);
-            var fileStream = new FileStream(_logFilePath, FileMode.Create, FileAccess.Write, FileShare.Read);
-            var fileWriter = new StreamWriter(fileStream, Encoding.UTF8) { AutoFlush = true };
 
             AppDomain.CurrentDomain.UnhandledException += (s, e) =>
             {
                 Log($"[FATAL EXCEPTION] {e.ExceptionObject}", "CRITICAL");
                 Flush();
+            };
+
+            TaskScheduler.UnobservedTaskException += (s, e) =>
+            {
+                Log($"[UNOBSERVED TASK] {e.Exception}", "CRITICAL");
+                e.SetObserved();
             };
 
             Task.Run(() => WriteDetailedSystemInfo(metadata));
@@ -69,7 +84,13 @@ namespace UnderMine.Services
 
             lock (_syncLock)
             {
-                _logger.LogInformation(fullMessage);
+                try
+                {
+                    // Pass the message as a value, not as a Serilog template: game output and
+                    // DTO dumps contain braces that would otherwise be parsed as properties.
+                    _logger.LogInformation("{Message}", fullMessage);
+                }
+                catch { /* logging must never break the launcher */ }
 
                 _logHistory.Add(fullMessage);
                 if (_logHistory.Count > MaxHistoryItems) _logHistory.RemoveAt(0);
@@ -117,28 +138,45 @@ namespace UnderMine.Services
                 sb.AppendLine($"RAM:     {totalRamGb} GB");
                 sb.AppendLine("============================================");
 
-                lock (_syncLock) { _logger.LogInformation(sb.ToString()); }
+                lock (_syncLock) { _logger.LogInformation("{SystemInfo}", sb.ToString()); }
             }
             catch (Exception ex) { _logger.LogError(ex, "System info failed"); }
         }
 
-        private void CleanupOldLogs(string directoryPath)
+        /// <summary>
+        /// Deletes empty (BOM-only) files left by old builds and keeps the newest session logs.
+        /// Called from <c>Program.Main</c> before a new session file is created.
+        /// </summary>
+        public static void CleanupSessionLogs(string directoryPath)
         {
             try
             {
                 var directory = new DirectoryInfo(directoryPath);
                 if (!directory.Exists) return;
 
-                var files = directory.GetFiles("*.log")
-                    .OrderByDescending(f => f.LastWriteTime)
-                    .Skip(MaxLogFiles);
+                foreach (var empty in directory.GetFiles("*.log").Where(f => f.Length <= 3))
+                {
+                    try { empty.Delete(); } catch { }
+                }
 
-                foreach (var file in files) try { file.Delete(); } catch { }
+                var old = directory.GetFiles("*.log")
+                    .OrderByDescending(f => f.LastWriteTime)
+                    .Skip(MaxSessionLogs);
+
+                foreach (var file in old)
+                {
+                    try { file.Delete(); } catch { }
+                }
             }
-            catch { /* Ignore */ }
+            catch { /* Log cleanup must never break startup. */ }
         }
 
-        public void Flush() { lock (_syncLock) { } }
+        public void Flush()
+        {
+            // Serilog's file sinks flush every second and on shutdown; this is the last-resort
+            // flush used by the unhandled-exception path.
+            try { Serilog.Log.CloseAndFlush(); } catch { }
+        }
 
         public void RegisterStage(string stageName, double weight)
         {
