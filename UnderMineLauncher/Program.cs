@@ -134,6 +134,7 @@ class Program
                     services.AddSingleton<ProcessLauncher>();
                     services.AddSingleton<JavaRuntimeService>();
                     services.AddSingleton<InstallGame>();
+                    services.AddSingleton<ReportService>();
                     services.AddTransient<UnderMine.IU.AuthWindow>();
                     services.AddLogging();
                 })

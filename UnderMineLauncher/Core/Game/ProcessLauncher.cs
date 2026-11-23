@@ -16,11 +16,32 @@ namespace UnderMine.Core.Game
     public class ProcessLauncher
     {
         private readonly ILogger<ProcessLauncher> _logger;
+        private readonly object _sync = new();
+        private Process? _current;
+
+        /// <summary>
+        /// Working directory of the most recently launched game process. Used by the crash
+        /// reporter to find debug.log / crash-reports even after the process has exited.
+        /// </summary>
+        public string? LastGameDirectory { get; private set; }
 
         public ProcessLauncher(ILogger<ProcessLauncher> logger)
         {
             _logger = logger;
         }
+
+        /// <summary>True while the Minecraft client started by this launcher is running.</summary>
+        public bool IsRunning
+        {
+            get
+            {
+                lock (_sync)
+                    return _current is { HasExited: false };
+            }
+        }
+
+        /// <summary>Raised once when the game process exits.</summary>
+        public event Action<int>? GameExited;
 
         /// <summary>
         /// Builds the process start information for launching Minecraft.
@@ -36,7 +57,9 @@ namespace UnderMine.Core.Game
             string? nativesDir = null,
             string launcherName = "UnderMineLauncher",
             string launcherVersion = "1.0",
-            bool fullscreen = false)
+            bool fullscreen = false,
+            string? apiBaseUrl = null,
+            string? deviceId = null)
         {
             nativesDir ??= NativesExtractor.GetNativesDirectory(gameDir);
 
@@ -114,14 +137,66 @@ namespace UnderMine.Core.Game
                 startInfo.ArgumentList.Add(arg);
 
             startInfo.Environment["GAME_DIR"] = gameDir;
+            // The authmod reads these to talk to the same API as the launcher and to reuse
+            // the launcher's device id when registering from inside the game.
+            if (!string.IsNullOrWhiteSpace(apiBaseUrl))
+                startInfo.Environment["UNDERMINE_API_URL"] = apiBaseUrl.TrimEnd('/');
+            if (!string.IsNullOrWhiteSpace(deviceId))
+                startInfo.Environment["UNDERMINE_DEVICE_ID"] = deviceId;
+            // The authmod reads this as an alternative to the ${accessToken} game argument.
+            if (!string.IsNullOrWhiteSpace(accessToken))
+                startInfo.Environment["UNDERMINE_AUTH_TOKEN"] = accessToken;
             var javaHome = Path.GetDirectoryName(Path.GetDirectoryName(javaPath));
             if (!string.IsNullOrEmpty(javaHome))
                 startInfo.Environment["JAVA_HOME"] = javaHome;
 
-            _logger.LogInformation("Launch command: {Java} {Args}", javaPath, string.Join(' ', args));
+            _logger.LogInformation("Launch command: {Java} {Args}", javaPath, FormatArgumentsForLog(args, accessToken));
             _logger.LogInformation("Classpath entries: {Count}", classpath.Count(c => c == Path.PathSeparator) + 1);
 
             return startInfo;
+        }
+
+        /// <summary>
+        /// Renders the launch arguments for the log file with bearer tokens masked:
+        /// the access token (and any JWT-looking argument) must never end up in a log.
+        /// </summary>
+        private static string FormatArgumentsForLog(IEnumerable<string> args, string? accessToken)
+        {
+            var safe = new List<string>();
+
+            foreach (var arg in args)
+            {
+                if (string.IsNullOrEmpty(arg))
+                    continue;
+
+                if (!string.IsNullOrWhiteSpace(accessToken) && arg.Contains(accessToken, StringComparison.Ordinal))
+                {
+                    safe.Add(arg.Replace(accessToken, "***", StringComparison.Ordinal));
+                }
+                else if (LooksLikeJwt(arg))
+                {
+                    safe.Add("***");
+                }
+                else
+                {
+                    safe.Add(arg);
+                }
+            }
+
+            return string.Join(' ', safe);
+        }
+
+        private static bool LooksLikeJwt(string value)
+        {
+            if (value.Length < 32)
+                return false;
+
+            var firstDot = value.IndexOf('.');
+            if (firstDot <= 0)
+                return false;
+
+            var secondDot = value.IndexOf('.', firstDot + 1);
+            return secondDot > firstDot + 1 && secondDot < value.Length - 1;
         }
 
         /// <summary>
@@ -130,6 +205,8 @@ namespace UnderMine.Core.Game
         public Process Launch(ProcessStartInfo startInfo)
         {
             _logger.LogInformation("Launching process: {FileName}", startInfo.FileName);
+
+            LastGameDirectory = startInfo.WorkingDirectory;
 
             var process = new Process
             {
@@ -149,8 +226,40 @@ namespace UnderMine.Core.Game
                     _logger.LogWarning("[GAME] {Error}", e.Data);
             };
 
-            if (!process.Start())
-                throw new InvalidOperationException("Failed to start the Minecraft process.");
+            process.Exited += (_, _) =>
+            {
+                int exitCode;
+                try { exitCode = process.ExitCode; }
+                catch { exitCode = -1; }
+
+                lock (_sync)
+                {
+                    if (ReferenceEquals(_current, process))
+                        _current = null;
+                }
+
+                _logger.LogInformation("Game exited with code {ExitCode}", exitCode);
+                GameExited?.Invoke(exitCode);
+            };
+
+            lock (_sync)
+            {
+                if (_current is { HasExited: false })
+                    throw new InvalidOperationException("The game is already running.");
+
+                _current = process;
+
+                try
+                {
+                    if (!process.Start())
+                        throw new InvalidOperationException("Failed to start the Minecraft process.");
+                }
+                catch
+                {
+                    _current = null;
+                    throw;
+                }
+            }
 
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();

@@ -35,6 +35,7 @@ public partial class MenuWindow : Window
 
     private CancellationTokenSource? _installCts;
     private bool _isInstalling;
+    private DateTimeOffset _gameStartedAt;
 
     public MenuWindow(
         ContextData contextData,
@@ -272,6 +273,7 @@ public partial class MenuWindow : Window
 
         try
         {
+            _gameStartedAt = DateTimeOffset.UtcNow;
             BeginInstallUI();
             this.ServerId = parsedId;
 
@@ -350,7 +352,37 @@ public partial class MenuWindow : Window
 
             PlayButton.Content = "PLAY";
             PlayButton.IsEnabled = true;
-            ShowSuccess($"Game exited (code {exitCode}).");
+
+            try
+            {
+                var gameDir = _processLauncher.LastGameDirectory;
+                var server = ServerListBox.SelectedItem as ServerList;
+                var reportService = Program.Services.GetService<ReportService>();
+                var crashPath = ReportService.FindLatestCrashReport(gameDir, _gameStartedAt);
+                var isCrash = exitCode != 0 || crashPath != null;
+
+                if (!isCrash)
+                {
+                    ShowSuccess($"Game exited (code {exitCode}).");
+                    return;
+                }
+
+                var bundle = reportService?.CreateMinecraftBundle(gameDir, server, exitCode, _gameStartedAt);
+                var details = reportService?.DescribeMinecraftCrash(gameDir, exitCode, _gameStartedAt)
+                              ?? $"Minecraft завершился с кодом {exitCode}.";
+
+                CrashWindow.ShowReport(new CrashReportInfo(
+                    "Minecraft crashed",
+                    null,
+                    crashPath ?? ProgressService.SessionLogFile,
+                    details,
+                    bundle));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not build the Minecraft crash report");
+                ShowSuccess($"Game exited (code {exitCode}).");
+            }
         });
     }
 
