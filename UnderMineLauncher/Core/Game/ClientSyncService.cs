@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -25,7 +26,7 @@ namespace UnderMine.Core.Game
         private readonly ProgressService _reporter;
         private readonly ILogger<ClientSyncService> _logger;
         private const int MaxRetries = 3;
-        private const int MaxParallelDownloads = 4;
+        private const int MaxParallelDownloads = 16;
 
         /// <summary>Directories/files the launcher must never delete, even when absent from the manifest.</summary>
         private static readonly HashSet<string> ProtectedRoots = new(StringComparer.OrdinalIgnoreCase)
@@ -185,6 +186,10 @@ namespace UnderMine.Core.Game
             var total = files.Count;
             var totalBytes = files.Sum(f => f.Size);
 
+            long completedBytes = 0;
+            var stopwatch = Stopwatch.StartNew();
+            long lastSpeedLogTicks = Environment.TickCount64;
+
             _reporter.Log($"Downloading {total} files ({FormatBytes(totalBytes)})...");
 
             var tasks = files.Select(async file =>
@@ -194,11 +199,30 @@ namespace UnderMine.Core.Game
                 {
                     await DownloadFileWithRetryAsync(file, gameDir, ct);
                     var current = Interlocked.Increment(ref completed);
+                    var downloadedBytes = Interlocked.Add(ref completedBytes, file.Size);
+
+                    // Skip the first half-second: too few bytes have landed for a meaningful rate.
+                    var elapsedSeconds = stopwatch.Elapsed.TotalSeconds;
+                    var speed = elapsedSeconds >= 0.5
+                        ? FormatSpeed(downloadedBytes / elapsedSeconds)
+                        : "…";
 
                     if (current % 25 == 0 || current == total)
-                        _logger.LogInformation("Synced {Current}/{Total} files", current, total);
+                        _logger.LogInformation("Synced {Current}/{Total} files ({Speed})", current, total, speed);
 
-                    ReportProgress((double)current / total, $"Downloading files... {current}/{total}");
+                    ReportProgress((double)current / total, $"Downloading {current}/{total} · {speed}");
+
+                    // A speed line every five seconds keeps the session log useful for diagnostics
+                    // without flooding it on large packs.
+                    var nowTicks = Environment.TickCount64;
+                    var previousTicks = Interlocked.Read(ref lastSpeedLogTicks);
+                    if (nowTicks - previousTicks >= 5000 &&
+                        Interlocked.CompareExchange(ref lastSpeedLogTicks, nowTicks, previousTicks) == previousTicks)
+                    {
+                        _reporter.Log(
+                            $"Downloaded {current}/{total} ({FormatBytes(downloadedBytes)}) · {speed}",
+                            "PROGRESS");
+                    }
                 }
                 finally
                 {
@@ -207,6 +231,11 @@ namespace UnderMine.Core.Game
             }).ToList();
 
             await Task.WhenAll(tasks);
+
+            var totalSeconds = stopwatch.Elapsed.TotalSeconds;
+            var averageSpeed = totalSeconds > 0 ? totalBytes / totalSeconds : 0;
+            _reporter.Log(
+                $"Download complete: {FormatBytes(totalBytes)} in {totalSeconds:F1}s · {FormatSpeed(averageSpeed)}");
         }
 
         /// <summary>
@@ -363,6 +392,18 @@ namespace UnderMine.Core.Game
                 size /= 1024;
             }
             return $"{size:F1} {sizes[order]}";
+        }
+
+        /// <summary>Formats a byte-per-second value for the progress line and session log.</summary>
+        private static string FormatSpeed(double bytesPerSecond)
+        {
+            if (bytesPerSecond < 1024)
+                return $"{bytesPerSecond:F0} B/s";
+
+            if (bytesPerSecond < 1024 * 1024)
+                return $"{bytesPerSecond / 1024:F1} KB/s";
+
+            return $"{bytesPerSecond / (1024 * 1024):F1} MB/s";
         }
     }
 

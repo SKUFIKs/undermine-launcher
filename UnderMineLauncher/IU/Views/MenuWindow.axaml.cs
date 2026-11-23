@@ -404,7 +404,12 @@ public partial class MenuWindow : Window
         PercentText.Text = $"{(int)Math.Round(value)}%";
 
         if (!string.IsNullOrWhiteSpace(message))
+        {
             LogBox.Text = message;
+            // The bottom log line doubles as a live status line during long operations,
+            // so the current download speed is visible without opening the log file.
+            SetStatusLine(message);
+        }
     }
 
     private async Task LoadSettingsAsync()
@@ -566,14 +571,23 @@ public partial class MenuWindow : Window
     {
         Dispatcher.UIThread.Post(() =>
         {
-            string cleanText = text.Trim();
-            if (string.IsNullOrEmpty(cleanText)) return;
-
-            if (cleanText.Length > 120)
-                cleanText = cleanText.Substring(0, 117) + "...";
-
-            LogLabel.Content = cleanText;
+            SetStatusLine(text);
         });
+    }
+
+    /// <summary>
+    /// Shows a short status line in the bottom log row. Log lines and progress updates
+    /// share it, so long messages are trimmed to keep the layout stable.
+    /// </summary>
+    private void SetStatusLine(string text)
+    {
+        string cleanText = text.Trim();
+        if (string.IsNullOrEmpty(cleanText)) return;
+
+        if (cleanText.Length > 120)
+            cleanText = cleanText.Substring(0, 117) + "...";
+
+        LogLabel.Content = cleanText;
     }
 
     private void SetNavigationEnabled(bool enabled)
