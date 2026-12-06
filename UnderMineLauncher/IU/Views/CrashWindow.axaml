@@ -1,5 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:UnderMine.IU.Controls;assembly=UnderMineLauncher"
         x:Class="UnderMine.IU.CrashWindow"
         Width="780" Height="720"
         CanResize="False"
@@ -9,103 +10,107 @@
         Topmost="True"
         Title="UnderMine — ошибка">
 
-    <Border Background="#171717" CornerRadius="22" BorderBrush="#2E2E2E" BorderThickness="1"
-            PointerPressed="TitleBar_PointerPressed">
-        <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" Margin="28">
+    <Border Background="{DynamicResource BgWindow}"
+            CornerRadius="22"
+            BorderBrush="{DynamicResource BorderSubtle}"
+            BorderThickness="1">
+        <Grid RowDefinitions="36,*">
+            <controls:TitleBar Grid.Row="0" />
 
-            <!-- Header -->
-            <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto">
-                <Border Width="46" Height="46" CornerRadius="23" Background="#33FF6B6B"
-                        VerticalAlignment="Top">
-                    <TextBlock Text="!" FontSize="26" FontWeight="Bold" Foreground="#FF8A80"
-                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            <Grid Grid.Row="1" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" Margin="28,8,28,28">
+
+                <!-- Header -->
+                <Grid Grid.Row="0" ColumnDefinitions="Auto,*">
+                    <Border Width="46" Height="46" CornerRadius="23"
+                            Background="{DynamicResource DangerMuted}"
+                            VerticalAlignment="Top">
+                        <TextBlock Text="!" FontSize="26" FontWeight="Bold"
+                                   Foreground="{DynamicResource DangerText}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+
+                    <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="UnderMine — ошибка" Classes="TitleLarge" />
+                        <TextBlock x:Name="ContextText" Margin="0,4,0,0" Classes="CaptionText"
+                                   TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Short error summary -->
+                <Border Grid.Row="1" Margin="0,20,0,0" Padding="14"
+                        Background="{DynamicResource BgCard}"
+                        BorderBrush="{DynamicResource DangerPrimary}"
+                        BorderThickness="1" CornerRadius="10">
+                    <TextBlock x:Name="SummaryText" Classes="BodyRegular"
+                               Foreground="{DynamicResource DangerText}" TextWrapping="Wrap"/>
                 </Border>
 
-                <StackPanel Grid.Column="1" Margin="16,0,16,0" VerticalAlignment="Center">
-                    <TextBlock Text="UnderMine — ошибка" FontSize="24" FontWeight="Bold"/>
-                    <TextBlock x:Name="ContextText" Margin="0,4,0,0" FontSize="13"
-                               Foreground="#B9B9B9" TextWrapping="Wrap"/>
-                </StackPanel>
-
-                <Button Grid.Column="2" Content="✕" Classes="WindowClose"
-                        VerticalAlignment="Top" Click="CloseButton_OnClick"/>
-            </Grid>
-
-            <!-- Short error summary -->
-            <Border Grid.Row="1" Margin="0,20,0,0" Padding="14"
-                    Background="#221B1B" BorderBrush="#4A2A2A" BorderThickness="1" CornerRadius="10">
-                <TextBlock x:Name="SummaryText" FontSize="14" Foreground="#FFD2D2" TextWrapping="Wrap"/>
-            </Border>
-
-            <!-- Report location -->
-            <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="0,16,0,0">
-                <StackPanel Grid.Column="0">
-                    <TextBlock Text="Отчёт сохранён:" FontSize="12" Foreground="#A9A9A9"/>
-                    <TextBox x:Name="ReportPathBox" IsReadOnly="True" Margin="0,4,12,0"
-                             FontSize="12" Background="#101010" Foreground="#D6D6D6"
-                             BorderBrush="#333333" BorderThickness="1" CornerRadius="8"
-                             Padding="10,7"/>
-                </StackPanel>
-
-                <Button Grid.Column="1" x:Name="OpenFolderButton" Content="Открыть папку"
-                        Classes="secondary" Width="140" VerticalAlignment="Bottom"
-                        Click="OpenFolderButton_OnClick"/>
-            </Grid>
-
-            <!-- Consent + upload. Hidden unless the report has files that the API accepts. -->
-            <Border x:Name="SendPanel" Grid.Row="3" Margin="0,16,0,0" Padding="14"
-                    Background="#16211A" BorderBrush="#2C4A36" BorderThickness="1" CornerRadius="10"
-                    IsVisible="False">
-                <StackPanel Spacing="8">
-                    <TextBlock Text="Отправить отчёт разработчикам" FontSize="14"
-                               FontWeight="SemiBold" Foreground="#C8F0D4"/>
-
-                    <TextBlock x:Name="BundleFilesText" FontSize="12" Foreground="#B9C9BE"
-                               TextWrapping="Wrap"/>
-
-                    <TextBlock Text="Отправляются только файлы из списка выше. Токены и пароли вырезаются. Данные используются только для диагностики."
-                               FontSize="11" Foreground="#8FA394" TextWrapping="Wrap"/>
-
-                    <CheckBox x:Name="ConsentCheckBox"
-                              Content="Я согласен отправить эти файлы"
-                              Checked="ConsentCheckBox_OnChanged"
-                              Unchecked="ConsentCheckBox_OnChanged"/>
-
-                    <StackPanel Orientation="Horizontal" Spacing="12">
-                        <Button x:Name="SendButton" Content="Отправить отчёт"
-                                Classes="custom-Auth" Width="200" Height="42"
-                                IsEnabled="False" Click="SendButton_OnClick"/>
-                        <TextBlock x:Name="SendStatusText" VerticalAlignment="Center"
-                                   FontSize="12" Foreground="#C8F0D4" TextWrapping="Wrap"
-                                   MaxWidth="420"/>
+                <!-- Report location -->
+                <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="0,16,0,0">
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="Отчёт сохранён:" Classes="CaptionText"/>
+                        <TextBox x:Name="ReportPathBox" IsReadOnly="True" Margin="0,4,12,0"
+                                 FontSize="12" />
                     </StackPanel>
+
+                    <Button Grid.Column="1" x:Name="OpenFolderButton" Content="Открыть папку"
+                            Classes="Secondary" Width="140" VerticalAlignment="Bottom"
+                            Click="OpenFolderButton_OnClick"/>
+                </Grid>
+
+                <!-- Consent + upload. Hidden unless the report has files that the API accepts. -->
+                <Border x:Name="SendPanel" Grid.Row="3" Margin="0,16,0,0" Padding="14"
+                        Background="{DynamicResource BgCard}"
+                        BorderBrush="{DynamicResource BorderSubtle}"
+                        BorderThickness="1" CornerRadius="10"
+                        IsVisible="False">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Отправить отчёт разработчикам" Classes="TitleMedium" />
+
+                        <TextBlock x:Name="BundleFilesText" Classes="CaptionText"
+                                   TextWrapping="Wrap"/>
+
+                        <TextBlock Text="Отправляются только файлы из списка выше. Токены и пароли вырезаются. Данные используются только для диагностики."
+                                   Classes="CaptionText" TextWrapping="Wrap"/>
+
+                        <CheckBox x:Name="ConsentCheckBox"
+                                  Content="Я согласен отправить эти файлы"
+                                  Checked="ConsentCheckBox_OnChanged"
+                                  Unchecked="ConsentCheckBox_OnChanged"/>
+
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <Button x:Name="SendButton" Content="Отправить отчёт"
+                                    Classes="Primary" Width="200"
+                                    IsEnabled="False" Click="SendButton_OnClick"/>
+                            <TextBlock x:Name="SendStatusText" VerticalAlignment="Center"
+                                       Classes="CaptionText" TextWrapping="Wrap"
+                                       MaxWidth="420"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Technical details -->
+                <Grid Grid.Row="4" RowDefinitions="Auto,*" Margin="0,16,0,0">
+                    <TextBlock Text="Технические детали" Classes="LabelText" />
+                    <TextBox Grid.Row="1" x:Name="DetailsBox" IsReadOnly="True" AcceptsReturn="True"
+                             Margin="0,6,0,0" Padding="10"
+                             FontFamily="{DynamicResource MonoFont}" FontSize="12"
+                             TextWrapping="NoWrap"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
+                </Grid>
+
+                <!-- Actions -->
+                <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right"
+                            Spacing="12" Margin="0,18,0,0">
+                    <Button x:Name="CopyButton" Content="Скопировать" Classes="Secondary" Width="150"
+                            Click="CopyButton_OnClick"/>
+                    <Button Content="Продолжить" Classes="Secondary" Width="140"
+                            Click="ContinueButton_OnClick"/>
+                    <Button Content="Закрыть приложение" Classes="DangerOutline" Width="210"
+                            Click="ExitButton_OnClick"/>
                 </StackPanel>
-            </Border>
-
-            <!-- Technical details -->
-            <Grid Grid.Row="4" RowDefinitions="Auto,*" Margin="0,16,0,0">
-                <TextBlock Text="Технические детали" FontSize="13" FontWeight="SemiBold"
-                           Foreground="#D0D0D0"/>
-                <TextBox Grid.Row="1" x:Name="DetailsBox" IsReadOnly="True" AcceptsReturn="True"
-                         Margin="0,6,0,0" Padding="10"
-                         FontFamily="Consolas" FontSize="12"
-                         Background="#101010" Foreground="#CFCFCF"
-                         BorderBrush="#333333" BorderThickness="1" CornerRadius="8"
-                         TextWrapping="NoWrap"
-                         ScrollViewer.VerticalScrollBarVisibility="Auto"
-                         ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
             </Grid>
-
-            <!-- Actions -->
-            <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right"
-                        Spacing="12" Margin="0,18,0,0">
-                <Button x:Name="CopyButton" Content="Скопировать" Classes="secondary" Width="150"
-                        Click="CopyButton_OnClick"/>
-                <Button Content="Продолжить" Classes="secondary" Width="140"
-                        Click="ContinueButton_OnClick"/>
-                <Button Content="Закрыть приложение" Classes="custom-Auth" Width="210" Height="46"
-                        Click="ExitButton_OnClick"/>
-            </StackPanel>
         </Grid>
     </Border>
 </Window>

@@ -41,6 +41,8 @@ API выдаёт JWT, список серверов, клиентский ман
 - «Запомнить меня» для логина; пароль хранится в зашифрованном виде (см.
   [ограничения](#известные-ограничения)).
 - Список активных серверов с кэшем на диске и выбором сервера по умолчанию.
+- Живые статусы серверов из `/servers/status`: онлайн/офлайн, игроки, пинг, TPS,
+  аптайм и время последней проверки; список обновляется раз в минуту.
 - Синхронизация клиента по манифесту:
   - параллельная загрузка файлов;
   - проверка размера и SHA-256;
@@ -243,6 +245,7 @@ API__BaseUrl=http://127.0.0.1:5000
 | `Api:UserInfoEndpoint` | `API__UserInfoEndpoint` | `/api/v1.0/user_data` | Профиль |
 | `Api:UserStatsEndpoint` | `API__UserStatsEndpoint` | `/api/v1.0/user_data/statistics` | Статистика |
 | `Api:ServerListEndpoint` | `API__ServerListEndpoint` | `/api/v1.0/servers` | Серверы |
+| `Api:ServerStatusEndpoint` | `API__ServerStatusEndpoint` | `/api/v1.0/servers/status` | Статусы серверов |
 | `Api:JavaRuntimeEndpoint` | `API__JavaRuntimeEndpoint` | `/api/v1.0/java` | Java runtime |
 | `Api:ReportsEndpoint` | `API__ReportsEndpoint` | `/api/v1.0/reports` | Краш-репорты |
 
@@ -297,6 +300,7 @@ User-Agent: UnderMineLauncher/<version>
 | `GET` | `/api/v1.0/user_data` | `{username, realName, uuid}` |
 | `GET` | `/api/v1.0/user_data/statistics` | `{realName, uuid, role, statistics:{...}}` |
 | `GET` | `/api/v1.0/servers` | Список активных серверов |
+| `GET` | `/api/v1.0/servers/status` | Статусы серверов: online, игроки, пинг, TPS, аптайм |
 | `GET` | `/api/v1.0/servers/{id}` | Детали сервера |
 | `GET` | `/api/v1.0/servers/{id}/manifest` | Клиентский манифест |
 | `GET` | `/api/v1.0/java/{major}?os=&arch=` | Метаданные JRE |
@@ -585,10 +589,11 @@ instances/<Server>/    игровые инстансы
 dotnet test UnderMineLauncher.sln
 ```
 
-Сейчас **92 теста**. Покрыто: path safety и prune-политики, синхронизация/classpath,
-ZIP-чанки и их распаковка, локализация статусов прогресса, извлечение natives,
-Java runtime и API-загрузка JRE, настройки/профиль, сессия, прогресс, системные
-метаданные, `UserDto.realName`, краш-репорты, `servers.dat`, first-launch.
+Сейчас **97 тестов**. Покрыто: path safety и prune-политики, синхронизация/classpath,
+ZIP-чанки и их распаковка, локализация статусов прогресса, статусы серверов,
+извлечение natives, Java runtime и API-загрузка JRE, настройки/профиль, сессия,
+прогресс, системные метаданные, `UserDto.realName`, краш-репорты, `servers.dat`,
+first-launch.
 
 ---
 

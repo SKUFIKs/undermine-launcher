@@ -1,0 +1,89 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- ==================== Палитра ==================== -->
+    <Color x:Key="BgWindowColor">#121212</Color>
+    <Color x:Key="BgSurfaceColor">#1A1A1A</Color>
+    <Color x:Key="BgCardColor">#222222</Color>
+    <Color x:Key="BgCardHoverColor">#2A2A2A</Color>
+    <Color x:Key="BgCardTranslucentColor">#E61A1A1A</Color>
+    <Color x:Key="BorderSubtleColor">#2C2C2C</Color>
+    <Color x:Key="BorderFocusColor">#E86F2C</Color>
+    <Color x:Key="AccentPrimaryColor">#E86F2C</Color>
+    <Color x:Key="AccentHoverColor">#F27E3D</Color>
+    <Color x:Key="AccentPressedColor">#C75B1E</Color>
+    <Color x:Key="AccentMutedColor">#26E86F2C</Color>
+    <Color x:Key="DangerPrimaryColor">#DC2626</Color>
+    <Color x:Key="DangerHoverColor">#EF4444</Color>
+    <Color x:Key="DangerMutedColor">#26DC2626</Color>
+    <Color x:Key="DangerTextColor">#FCA5A5</Color>
+    <Color x:Key="SuccessPrimaryColor">#22C55E</Color>
+    <Color x:Key="TextPrimaryColor">#F4F4F5</Color>
+    <Color x:Key="TextSecondaryColor">#A1A1AA</Color>
+    <Color x:Key="TextMutedColor">#71717A</Color>
+    <Color x:Key="WhiteColor">#FFFFFF</Color>
+    <Color x:Key="HeroOverlayTransparentColor">#00121212</Color>
+
+    <SolidColorBrush x:Key="BgWindow" Color="{StaticResource BgWindowColor}" />
+    <SolidColorBrush x:Key="BgSurface" Color="{StaticResource BgSurfaceColor}" />
+    <SolidColorBrush x:Key="BgCard" Color="{StaticResource BgCardColor}" />
+    <SolidColorBrush x:Key="BgCardHover" Color="{StaticResource BgCardHoverColor}" />
+    <SolidColorBrush x:Key="BgCardTranslucent" Color="{StaticResource BgCardTranslucentColor}" />
+    <SolidColorBrush x:Key="BorderSubtle" Color="{StaticResource BorderSubtleColor}" />
+    <SolidColorBrush x:Key="BorderFocus" Color="{StaticResource BorderFocusColor}" />
+    <SolidColorBrush x:Key="AccentPrimary" Color="{StaticResource AccentPrimaryColor}" />
+    <SolidColorBrush x:Key="AccentHover" Color="{StaticResource AccentHoverColor}" />
+    <SolidColorBrush x:Key="AccentPressed" Color="{StaticResource AccentPressedColor}" />
+    <SolidColorBrush x:Key="AccentMuted" Color="{StaticResource AccentMutedColor}" />
+    <SolidColorBrush x:Key="DangerPrimary" Color="{StaticResource DangerPrimaryColor}" />
+    <SolidColorBrush x:Key="DangerHover" Color="{StaticResource DangerHoverColor}" />
+    <SolidColorBrush x:Key="DangerMuted" Color="{StaticResource DangerMutedColor}" />
+    <SolidColorBrush x:Key="DangerText" Color="{StaticResource DangerTextColor}" />
+    <SolidColorBrush x:Key="SuccessPrimary" Color="{StaticResource SuccessPrimaryColor}" />
+    <SolidColorBrush x:Key="TextPrimary" Color="{StaticResource TextPrimaryColor}" />
+    <SolidColorBrush x:Key="TextSecondary" Color="{StaticResource TextSecondaryColor}" />
+    <SolidColorBrush x:Key="TextMuted" Color="{StaticResource TextMutedColor}" />
+    <SolidColorBrush x:Key="White" Color="{StaticResource WhiteColor}" />
+
+    <!-- Акцент темы Fluent: чекбоксы, слайдеры и другие системные элементы. -->
+    <Color x:Key="SystemAccentColor">#E86F2C</Color>
+    <Color x:Key="SystemAccentColorDark1">#C75B1E</Color>
+    <Color x:Key="SystemAccentColorDark2">#A24D18</Color>
+    <Color x:Key="SystemAccentColorDark3">#7D3B12</Color>
+    <Color x:Key="SystemAccentColorLight1">#F27E3D</Color>
+    <Color x:Key="SystemAccentColorLight2">#F49B6B</Color>
+    <Color x:Key="SystemAccentColorLight3">#F9B58E</Color>
+
+    <!-- ==================== Типографика ==================== -->
+    <FontFamily x:Key="MontRegular">avares://UnderMineLauncher/Assets/Fonts/Montserrat-Regular.ttf#Montserrat, avares://UnderMineLauncher/Assets/Fonts/Montserrat-Italic.ttf#Montserrat, avares://UnderMineLauncher/Assets/Fonts/Montserrat-Bold.ttf#Montserrat, avares://UnderMineLauncher/Assets/Fonts/Montserrat-BoldItalic.ttf#Montserrat</FontFamily>
+    <FontFamily x:Key="MontSemiBold">avares://UnderMineLauncher/Assets/Fonts/Montserrat-SemiBold.ttf#Montserrat, avares://UnderMineLauncher/Assets/Fonts/Montserrat-SemiBoldItalic.ttf#Montserrat</FontFamily>
+    <FontFamily x:Key="MontMedium">avares://UnderMineLauncher/Assets/Fonts/Montserrat-Medium.ttf#Montserrat</FontFamily>
+    <FontFamily x:Key="MontExtraBold">avares://UnderMineLauncher/Assets/Fonts/Montserrat-ExtraBold.ttf#Montserrat</FontFamily>
+    <FontFamily x:Key="MontBlack">avares://UnderMineLauncher/Assets/Fonts/Montserrat-Black.ttf#Montserrat</FontFamily>
+    <FontFamily x:Key="MonoFont">Consolas, JetBrains Mono, monospace</FontFamily>
+
+    <x:Double x:Key="FontSizeTitleLarge">22</x:Double>
+    <x:Double x:Key="FontSizeTitleMedium">16</x:Double>
+    <x:Double x:Key="FontSizeBody">14</x:Double>
+    <x:Double x:Key="FontSizeLabel">13</x:Double>
+    <x:Double x:Key="FontSizeCaption">12</x:Double>
+
+    <!-- ==================== Сетка и радиусы ==================== -->
+    <x:Double x:Key="SpacingPage">24</x:Double>
+    <x:Double x:Key="SpacingSection">20</x:Double>
+    <x:Double x:Key="SpacingForm">12</x:Double>
+    <x:Double x:Key="SpacingTight">6</x:Double>
+    <CornerRadius x:Key="RadiusControl">8</CornerRadius>
+    <CornerRadius x:Key="RadiusCard">12</CornerRadius>
+    <CornerRadius x:Key="RadiusPanel">14</CornerRadius>
+    <Thickness x:Key="PagePadding">24</Thickness>
+    <Thickness x:Key="CardPadding">16</Thickness>
+
+    <!-- ==================== Градиенты ==================== -->
+    <LinearGradientBrush x:Key="HeroOverlayBrush" StartPoint="0%,0%" EndPoint="0%,100%">
+        <GradientStop Color="{StaticResource HeroOverlayTransparentColor}" Offset="0" />
+        <GradientStop Color="{StaticResource BgSurfaceColor}" Offset="1" />
+    </LinearGradientBrush>
+
+    <BoxShadows x:Key="ToastShadow">0 4 15 0 #40000000</BoxShadows>
+</ResourceDictionary>

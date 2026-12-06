@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using UnderMine.Core.Game;
@@ -37,6 +38,8 @@ public partial class MenuWindow : Window
     private CancellationTokenSource? _installCts;
     private bool _isInstalling;
     private DateTimeOffset _gameStartedAt;
+    private readonly DispatcherTimer _statusTimer;
+    private List<ServerListItem> _serverItems = new();
 
     public MenuWindow(
         ContextData contextData,
@@ -61,6 +64,11 @@ public partial class MenuWindow : Window
         _session = session;
         _logger = logger;
 
+        // The API pings servers every 30 s by default; refresh the picker at a lighter
+        // cadence so the online dots and player counts stay reasonably fresh.
+        _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
+        _statusTimer.Tick += (_, _) => _ = RefreshServerStatusesAsync();
+
         _processLauncher.GameExited += OnGameExited;
 
         _reporter.OnLog += UpdateConsoleLabel;
@@ -70,6 +78,7 @@ public partial class MenuWindow : Window
         PlayServer.IsVisible = true; // Servers — стартовая вкладка, показываем её сразу
 
         _ = InitWindowAsync();
+        _statusTimer.Start();
     }
 
     protected override void OnClosed(EventArgs e)
@@ -79,6 +88,7 @@ public partial class MenuWindow : Window
         _processLauncher.GameExited -= OnGameExited;
         _reporter.OnLog -= UpdateConsoleLabel;
         _reporter.OnProgressUpdate -= UpdateProgress;
+        _statusTimer.Stop();
 
         _installCts?.Cancel();
         _installCts?.Dispose();
@@ -241,9 +251,11 @@ public partial class MenuWindow : Window
             var serverLists = await _apiService.GetServerList(_loginResult, CancellationToken.None);
             await _serverCache.SaveAsync(serverLists);
 
+            var statuses = await TryGetServerStatusesAsync();
+
             Dispatcher.UIThread.Post(() =>
             {
-                ApplyServerList(serverLists);
+                ApplyServerList(serverLists, statuses);
             });
         }
         catch (Exception ex)
@@ -252,9 +264,10 @@ public partial class MenuWindow : Window
             if (cached != null)
             {
                 _logger.LogWarning(ex, "Server list unavailable; using cached list");
+                var statuses = await TryGetServerStatusesAsync();
                 Dispatcher.UIThread.Post(() =>
                 {
-                    ApplyServerList(cached);
+                    ApplyServerList(cached, statuses);
                 });
                 ShowError("Сервер недоступен. Показан кэшированный список.");
             }
@@ -270,11 +283,26 @@ public partial class MenuWindow : Window
     /// Binds the server list and preselects the first available server so PLAY works
     /// without an extra click right after the launcher starts.
     /// </summary>
-    private void ApplyServerList(List<ServerList>? servers)
+    private void ApplyServerList(List<ServerList>? servers, List<ServerStatus>? statuses)
     {
-        ServerListBox.ItemsSource = servers;
+        var statusById = new Dictionary<long, ServerStatus>();
+        if (statuses != null)
+        {
+            foreach (var status in statuses)
+                statusById[status.ServerId] = status;
+        }
 
-        var count = servers?.Count ?? 0;
+        _serverItems = servers?
+            .Select(server => new ServerListItem(
+                server,
+                long.TryParse(server.Id, out var id) && statusById.TryGetValue(id, out var status)
+                    ? status
+                    : null))
+            .ToList() ?? new List<ServerListItem>();
+
+        ServerListBox.ItemsSource = _serverItems;
+
+        var count = _serverItems.Count;
         ServerCountText.Text = count == 0 ? "нет" : count.ToString();
         EmptyServersText.IsVisible = count == 0;
 
@@ -288,12 +316,51 @@ public partial class MenuWindow : Window
         }
     }
 
-    private void ServerListBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
-        => UpdateHero(ServerListBox.SelectedItem as ServerList);
-
-    private void UpdateHero(ServerList? server)
+    private async Task<List<ServerStatus>?> TryGetServerStatusesAsync()
     {
-        if (server == null)
+        try
+        {
+            return await _apiService.GetServerStatuses(_loginResult, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            // Status is optional: the list still works, rows just show "Нет данных".
+            _logger.LogWarning(ex, "Could not load server statuses");
+            return null;
+        }
+    }
+
+    private async Task RefreshServerStatusesAsync()
+    {
+        if (_serverItems.Count == 0)
+            return;
+
+        var statuses = await TryGetServerStatusesAsync();
+        if (statuses == null)
+            return;
+
+        var statusById = new Dictionary<long, ServerStatus>();
+        foreach (var status in statuses)
+            statusById[status.ServerId] = status;
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            foreach (var item in _serverItems)
+            {
+                if (long.TryParse(item.Id, out var id) && statusById.TryGetValue(id, out var status))
+                    item.Status = status;
+            }
+
+            UpdateHero(ServerListBox.SelectedItem as ServerListItem);
+        });
+    }
+
+    private void ServerListBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+        => UpdateHero(ServerListBox.SelectedItem as ServerListItem);
+
+    private void UpdateHero(ServerListItem? item)
+    {
+        if (item == null)
         {
             HeroServerName.Text = "Сервер не выбран";
             HeroLoaderText.Text = "—";
@@ -302,20 +369,50 @@ public partial class MenuWindow : Window
             HeroLoaderValue.Text = "—";
             HeroVersionValue.Text = "—";
             HeroRamValue.Text = "—";
+            HeroStatusText.Text = "Нет данных";
+            HeroPlayersText.Text = string.Empty;
+            HeroStatusValue.Text = "Нет данных";
+            HeroPlayersValue.Text = "—";
+            HeroPingValue.Text = "—";
+            HeroTpsValue.Text = "—";
+            HeroUptimeValue.Text = "—";
+            HeroLastCheckedValue.Text = "—";
+            HeroStatusErrorText.IsVisible = false;
+            SetHeroStatusDots(online: false, offline: false, unknown: true);
             HeroDescriptionText.Text = "Выберите сервер из списка слева.";
             PlayButton.IsEnabled = false;
             return;
         }
 
-        HeroServerName.Text = server.ServerName;
-        HeroLoaderText.Text = server.LoaderType;
-        HeroVersionText.Text = server.GameVersion;
-        HeroAddressText.Text = server.IPAddress;
-        HeroLoaderValue.Text = server.LoaderType;
-        HeroVersionValue.Text = server.GameVersion;
+        HeroServerName.Text = item.ServerName;
+        HeroLoaderText.Text = item.LoaderType;
+        HeroVersionText.Text = item.GameVersion;
+        HeroAddressText.Text = item.IPAddress;
+        HeroLoaderValue.Text = item.LoaderType;
+        HeroVersionValue.Text = item.GameVersion;
         HeroRamValue.Text = "4 GB";
+
+        HeroStatusText.Text = item.StatusText;
+        HeroPlayersText.Text = item.IsOnline ? item.PlayersText : string.Empty;
+        HeroStatusValue.Text = item.StatusText;
+        HeroPlayersValue.Text = item.PlayersText;
+        HeroPingValue.Text = item.PingText;
+        HeroTpsValue.Text = item.TpsText;
+        HeroUptimeValue.Text = item.UptimeText;
+        HeroLastCheckedValue.Text = item.LastCheckedText;
+        HeroStatusErrorText.Text = item.ErrorText;
+        HeroStatusErrorText.IsVisible = item.HasError;
+        SetHeroStatusDots(item.IsOnline, item.IsOffline, item.IsUnknown);
+
         HeroDescriptionText.Text = "Сборка UnderMine. Описание и новости появятся позже.";
         PlayButton.IsEnabled = !_isInstalling && !_processLauncher.IsRunning;
+    }
+
+    private void SetHeroStatusDots(bool online, bool offline, bool unknown)
+    {
+        HeroStatusDotOnline.IsVisible = online;
+        HeroStatusDotOffline.IsVisible = offline;
+        HeroStatusDotUnknown.IsVisible = unknown;
     }
 
     private async void HeroAddressButton_OnClick(object? sender, RoutedEventArgs e)
@@ -357,11 +454,13 @@ public partial class MenuWindow : Window
             return;
         }
 
-        if (ServerListBox.SelectedItem is not ServerList selectedServer)
+        if (ServerListBox.SelectedItem is not ServerListItem selectedItem)
         {
             ShowError("Выберите сервер перед запуском.");
             return;
         }
+
+        var selectedServer = selectedItem.Server;
 
         if (_userInfo == null)
         {
@@ -488,7 +587,7 @@ public partial class MenuWindow : Window
             try
             {
                 var gameDir = _processLauncher.LastGameDirectory;
-                var server = ServerListBox.SelectedItem as ServerList;
+                var server = (ServerListBox.SelectedItem as ServerListItem)?.Server;
                 var reportService = Program.Services.GetService<ReportService>();
                 var crashPath = ReportService.FindLatestCrashReport(gameDir, _gameStartedAt);
                 var isCrash = exitCode != 0 || crashPath != null;

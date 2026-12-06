@@ -2,14 +2,6 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:UnderMine.IU.Controls"
              Width="43" Height="43">
-	<Grid>
-		<TextBlock x:Name="PercentText"
-                   HorizontalAlignment="Center"
-                   VerticalAlignment="Center"
-                   FontSize="10"
-                   FontWeight="Bold"
-                   Foreground="White"
-                   Text="0%"/>
-	</Grid>
+	<!-- The percentage is rendered by MenuWindow, next to the circular progress control. -->
+	<Grid />
 </UserControl>
-

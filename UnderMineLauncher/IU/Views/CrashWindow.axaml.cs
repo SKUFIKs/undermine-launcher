@@ -188,8 +188,6 @@ public partial class CrashWindow : Window
 
     private void ContinueButton_OnClick(object? sender, RoutedEventArgs e) => Close();
 
-    private void CloseButton_OnClick(object? sender, RoutedEventArgs e) => Close();
-
     private void ExitButton_OnClick(object? sender, RoutedEventArgs e)
     {
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
@@ -199,11 +197,5 @@ public partial class CrashWindow : Window
         }
 
         Environment.Exit(1);
-    }
-
-    private void TitleBar_PointerPressed(object? sender, PointerPressedEventArgs e)
-    {
-        if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
-            this.BeginMoveDrag(e);
     }
 }

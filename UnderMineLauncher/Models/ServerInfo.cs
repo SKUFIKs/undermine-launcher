@@ -1,24 +1,13 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
-
-namespace UnderMine.Models;
+﻿namespace UnderMine.Models;
 
 public record ServerList(
-    string Id, 
+    string Id,
     string ServerName,
     string GameVersion,
     string LoaderType,
     string IPAddress,
-    ServerConfig Config
-    );
+    ServerConfig? Config);
 
+// The API only exposes the loader build for the server; installer/mod/shaders links were removed.
 public record ServerConfig(
-    string LoaderVersion,
-    string InstallerLink,
-    string ModsLink,
-    string ShadersLink,
-    string ConfigLink,
-    string KybejsLink);
+    string LoaderVersion);

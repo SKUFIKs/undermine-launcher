@@ -19,8 +19,12 @@ namespace UnderMine.Tests
         {
             var svc = new SystemService();
             var vals = await svc.InitializeMemorySliderAsync();
-            Assert.True(vals.Step >= 0);
+            Assert.Equal(512, vals.Step);
+            Assert.True(vals.Min >= 1024);
+            Assert.True(vals.Max >= vals.Min);
+            Assert.Equal(0, vals.Max % 1024);
             Assert.Equal(5, vals.Labels.Count);
+            Assert.All(vals.Labels, label => Assert.EndsWith(" GB", label));
         }
     }
 }

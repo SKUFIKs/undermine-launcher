@@ -15,7 +15,7 @@ public partial class ProgressView : UserControl
 
     private Pen _activePen;
 
-    private StreamGeometry _arcGeometry;
+    private StreamGeometry? _arcGeometry;
 
     public static readonly StyledProperty<double> ProgressProperty =
         AvaloniaProperty.Register<ProgressView, double>(nameof(Progress), coerce: CoerceProgress);
