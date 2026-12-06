@@ -93,7 +93,7 @@ public partial class MenuWindow : Window
         {
             if (MainToast != null)
             {
-                await MainToast.ShowMessage(msg ?? "Unknown error", isError: true);
+                await MainToast.ShowMessage(msg ?? "Неизвестная ошибка", isError: true);
             }
         });
     }
@@ -125,9 +125,9 @@ public partial class MenuWindow : Window
             _userInfo = await _apiService.GetUserInfo(_loginResult);
 
             if (_userInfo == null)
-                throw new InvalidOperationException("User data not received.");
+                throw new InvalidOperationException("Данные пользователя не получены.");
 
-            UsernameLabel.Text = _userInfo.Username;
+            UsernameLabel.Text = _userInfo.PlayerName;
 
             try
             {
@@ -143,28 +143,60 @@ public partial class MenuWindow : Window
         }
         catch (Exception ex)
         {
-            HandleException("Error loading user data", ex);
+            HandleException("Ошибка загрузки данных пользователя", ex);
         }
     }
 
     private void PopulateProfile(UserProfileDto profile)
     {
         ProfileUsername.Text = profile.RealName;
-        ProfileRoleText.Text = string.IsNullOrWhiteSpace(profile.Role) ? "Игрок" : profile.Role;
+        ProfileRoleText.Text = FormatRole(profile.Role);
         ProfileUuid.Text = profile.Uuid.ToString();
-        ProfilePlayTime.Content = FormatPlayTime(profile.Statistics?.PlayTime ?? 0);
-        ProfileKills.Content = (profile.Statistics?.Murders ?? 0).ToString("N0");
-        ProfileDeaths.Content = (profile.Statistics?.Deaths ?? 0).ToString("N0");
+        ProfilePlayTime.Text = FormatPlayTime(profile.Statistics?.PlayTime ?? 0);
+        ProfileKills.Text = (profile.Statistics?.Murders ?? 0).ToString("N0");
+        ProfileDeaths.Text = (profile.Statistics?.Deaths ?? 0).ToString("N0");
     }
 
     private void PopulateProfile(UserDto user)
     {
-        ProfileUsername.Text = user.Username;
+        ProfileUsername.Text = user.PlayerName;
         ProfileRoleText.Text = "Игрок";
         ProfileUuid.Text = user.Uuid.ToString();
-        ProfilePlayTime.Content = "—";
-        ProfileKills.Content = "—";
-        ProfileDeaths.Content = "—";
+        ProfilePlayTime.Text = "—";
+        ProfileKills.Text = "—";
+        ProfileDeaths.Text = "—";
+    }
+
+    private static string FormatRole(string? role) => role?.Trim().ToLowerInvariant() switch
+    {
+        "admin" => "Администратор",
+        "moderator" => "Модератор",
+        "user" => "Игрок",
+        _ when string.IsNullOrWhiteSpace(role) => "Игрок",
+        _ => role ?? "Игрок"
+    };
+
+    private async void CopyUuidButton_OnClick(object? sender, RoutedEventArgs e)
+    {
+        var uuid = ProfileUuid.Text;
+        if (string.IsNullOrWhiteSpace(uuid))
+            return;
+
+        try
+        {
+            var clipboard = Clipboard;
+            if (clipboard == null)
+                return;
+
+            await clipboard.SetTextAsync(uuid);
+            CopyUuidText.Text = "Скопировано";
+            await Task.Delay(1500);
+            CopyUuidText.Text = "Копировать";
+        }
+        catch (Exception ex)
+        {
+            HandleException("Не удалось скопировать UUID", ex);
+        }
     }
 
     private static string FormatPlayTime(int totalMinutes)
@@ -224,11 +256,11 @@ public partial class MenuWindow : Window
                 {
                     ApplyServerList(cached);
                 });
-                ShowError("Server is unavailable. Showing the cached server list.");
+                ShowError("Сервер недоступен. Показан кэшированный список.");
             }
             else
             {
-                HandleException("Error loading server list", ex);
+                HandleException("Ошибка загрузки списка серверов", ex);
                 EmptyServersText.IsVisible = true;
             }
         }
@@ -241,11 +273,74 @@ public partial class MenuWindow : Window
     private void ApplyServerList(List<ServerList>? servers)
     {
         ServerListBox.ItemsSource = servers;
-        EmptyServersText.IsVisible = servers is null || servers.Count == 0;
 
-        if (servers is { Count: > 0 })
+        var count = servers?.Count ?? 0;
+        ServerCountText.Text = count == 0 ? "нет" : count.ToString();
+        EmptyServersText.IsVisible = count == 0;
+
+        if (count > 0)
+        {
             ServerListBox.SelectedIndex = 0;
+        }
+        else
+        {
+            UpdateHero(null);
+        }
     }
+
+    private void ServerListBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+        => UpdateHero(ServerListBox.SelectedItem as ServerList);
+
+    private void UpdateHero(ServerList? server)
+    {
+        if (server == null)
+        {
+            HeroServerName.Text = "Сервер не выбран";
+            HeroLoaderText.Text = "—";
+            HeroVersionText.Text = "—";
+            HeroAddressText.Text = "—";
+            HeroLoaderValue.Text = "—";
+            HeroVersionValue.Text = "—";
+            HeroRamValue.Text = "—";
+            HeroDescriptionText.Text = "Выберите сервер из списка слева.";
+            PlayButton.IsEnabled = false;
+            return;
+        }
+
+        HeroServerName.Text = server.ServerName;
+        HeroLoaderText.Text = server.LoaderType;
+        HeroVersionText.Text = server.GameVersion;
+        HeroAddressText.Text = server.IPAddress;
+        HeroLoaderValue.Text = server.LoaderType;
+        HeroVersionValue.Text = server.GameVersion;
+        HeroRamValue.Text = "4 GB";
+        HeroDescriptionText.Text = "Сборка UnderMine. Описание и новости появятся позже.";
+        PlayButton.IsEnabled = !_isInstalling && !_processLauncher.IsRunning;
+    }
+
+    private async void HeroAddressButton_OnClick(object? sender, RoutedEventArgs e)
+    {
+        var address = HeroAddressText.Text;
+        if (string.IsNullOrWhiteSpace(address) || address == "—")
+            return;
+
+        try
+        {
+            var clipboard = Clipboard;
+            if (clipboard == null)
+                return;
+
+            await clipboard.SetTextAsync(address);
+            ShowSuccess("Адрес сервера скопирован.");
+        }
+        catch (Exception ex)
+        {
+            HandleException("Не удалось скопировать адрес", ex);
+        }
+    }
+
+    private void OpenLogsFooterButton_OnClick(object? sender, RoutedEventArgs e)
+        => OpenLogsButton_OnClick(sender, e);
 
     private async void PlayButton_OnClick(object? sender, RoutedEventArgs e)
     {
@@ -258,26 +353,26 @@ public partial class MenuWindow : Window
 
         if (_processLauncher.IsRunning)
         {
-            ShowError("The game is already running.");
+            ShowError("Игра уже запущена.");
             return;
         }
 
         if (ServerListBox.SelectedItem is not ServerList selectedServer)
         {
-            ShowError("Select a server from the list before launching.");
+            ShowError("Выберите сервер перед запуском.");
             return;
         }
 
         if (_userInfo == null)
         {
-            ShowError("User data not loaded yet. Wait a moment...");
+            ShowError("Данные пользователя ещё не загружены. Подождите...");
             await LoadUserDataAsync();
             if (_userInfo == null) return;
         }
 
         if (!int.TryParse(selectedServer.Id, out int parsedId))
         {
-            ShowError("Server data error: invalid ID.");
+            ShowError("Ошибка данных сервера: неверный ID.");
             return;
         }
 
@@ -308,13 +403,13 @@ public partial class MenuWindow : Window
                 selectedServer.IPAddress);
 
             if (launchResult)
-                ShowSuccess($"{selectedServer.ServerName} launched!");
+                ShowSuccess($"«{selectedServer.ServerName}» запущен!");
             else if (!_installCts.IsCancellationRequested)
-                ShowError("Launch failed. Check the logs.");
+                ShowError("Не удалось запустить игру. Проверьте логи.");
         }
         catch (Exception ex)
         {
-            HandleException("Critical error during launch", ex);
+            HandleException("Критическая ошибка при запуске", ex);
         }
         finally
         {
@@ -322,17 +417,41 @@ public partial class MenuWindow : Window
         }
     }
 
-    /// <summary>Switches the UI into "installing" mode: overlay on, Play button becomes Cancel.</summary>
+    private void SetPlayButtonState(bool installing, bool running = false)
+    {
+        PlayButton.Classes.Remove("Primary");
+        PlayButton.Classes.Remove("DangerOutline");
+
+        if (installing)
+        {
+            PlayButton.Classes.Add("DangerOutline");
+            PlayButton.Content = "ОТМЕНА";
+            PlayButton.IsEnabled = true;
+        }
+        else if (running)
+        {
+            PlayButton.Classes.Add("Primary");
+            PlayButton.Content = "ЗАПУЩЕНА";
+            PlayButton.IsEnabled = false;
+        }
+        else
+        {
+            PlayButton.Classes.Add("Primary");
+            PlayButton.Content = "ИГРАТЬ";
+            PlayButton.IsEnabled = true;
+        }
+    }
+
+    /// <summary>Switches the UI into "installing" mode: footer progress on, Play becomes Cancel.</summary>
     private void BeginInstallUI()
     {
         _isInstalling = true;
         SetNavigationEnabled(false);
-        PlayButton.IsEnabled = true;
-        PlayButton.Content = "CANCEL";
-        ProgressBar.IsVisible = true;
-        Loader.Progress = 0;
-        PercentText.Text = "0%";
-        LogBox.Text = "Preparing...";
+        SetPlayButtonState(installing: true);
+        InstallProgressPanel.IsVisible = true;
+        InstallProgressBar.Value = 0;
+        ProgressPercentText.Text = "0%";
+        SetStatusLine("Подготовка...");
     }
 
     private void EndInstallUI()
@@ -342,17 +461,17 @@ public partial class MenuWindow : Window
         _installCts = null;
 
         SetNavigationEnabled(true);
-        ProgressBar.IsVisible = false;
+        InstallProgressPanel.IsVisible = false;
 
         if (_processLauncher.IsRunning)
         {
-            PlayButton.Content = "RUNNING";
-            PlayButton.IsEnabled = false;
+            SetPlayButtonState(false, running: true);
+            SetStatusLine("Игра запущена");
         }
         else
         {
-            PlayButton.IsEnabled = true;
-            PlayButton.Content = "PLAY";
+            SetPlayButtonState(false);
+            SetStatusLine("Готов к запуску");
         }
     }
 
@@ -363,8 +482,8 @@ public partial class MenuWindow : Window
             if (_isInstalling)
                 return;
 
-            PlayButton.Content = "PLAY";
-            PlayButton.IsEnabled = true;
+            SetPlayButtonState(false);
+            SetStatusLine("Готов к запуску");
 
             try
             {
@@ -376,7 +495,7 @@ public partial class MenuWindow : Window
 
                 if (!isCrash)
                 {
-                    ShowSuccess($"Game exited (code {exitCode}).");
+                    ShowSuccess($"Игра завершена (код {exitCode}).");
                     return;
                 }
 
@@ -385,7 +504,7 @@ public partial class MenuWindow : Window
                               ?? $"Minecraft завершился с кодом {exitCode}.";
 
                 CrashWindow.ShowReport(new CrashReportInfo(
-                    "Minecraft crashed",
+                    "Minecraft завершился с ошибкой",
                     null,
                     crashPath ?? ProgressService.SessionLogFile,
                     details,
@@ -394,7 +513,7 @@ public partial class MenuWindow : Window
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Could not build the Minecraft crash report");
-                ShowSuccess($"Game exited (code {exitCode}).");
+                ShowSuccess($"Игра завершена (код {exitCode}).");
             }
         });
     }
@@ -403,34 +522,27 @@ public partial class MenuWindow : Window
     {
         try { _installCts?.Cancel(); } catch { /* ignored */ }
 
-        PlayButton.Content = "CANCELING...";
+        SetPlayButtonState(installing: true);
+        PlayButton.Content = "ОТМЕНА...";
         PlayButton.IsEnabled = false;
-        LogBox.Text = "Cancelling...";
+        SetStatusLine("Отмена...");
     }
 
-    /// <summary>Receives 0..100 install progress and updates the overlay.</summary>
+    /// <summary>Receives 0..100 install progress and updates the footer.</summary>
     private void UpdateProgress(string message, double value, string tag)
     {
-        if (!ProgressBar.IsVisible) ProgressBar.IsVisible = true;
-
-        Loader.Progress = value;
+        InstallProgressPanel.IsVisible = true;
+        InstallProgressBar.Value = value;
 
         var percentText = $"{(int)Math.Round(value)}%";
-        if (PercentText.Text != percentText)
-            PercentText.Text = percentText;
+        if (ProgressPercentText.Text != percentText)
+            ProgressPercentText.Text = percentText;
 
         if (!string.IsNullOrWhiteSpace(message))
         {
-            if (LogBox.Text != message)
-                LogBox.Text = message;
-
-            // During the download the top message is just "Downloading N/M" and the bottom
-            // line is driven by the one-per-second speed log entries. Other progress
-            // messages can reuse the bottom line as a status line.
-            var isDownloadProgress = tag == "sync" &&
-                                     message.StartsWith("Downloading ", StringComparison.Ordinal);
-            if (!isDownloadProgress)
-                SetStatusLine(message);
+            // Progress messages include chunk/file counts; the one-per-second speed logs
+            // update the same line. Both are useful, so do not hide download messages.
+            SetStatusLine(message);
         }
     }
 
@@ -473,18 +585,13 @@ public partial class MenuWindow : Window
         try
         {
             var scale = await new SystemService().InitializeMemorySliderAsync();
-            if (scale.Labels.Count < 5)
+            if (scale.Labels.Count < 5 || scale.Max <= scale.Min)
                 return;
 
-            var min = ParseLabel(scale.FirstValue, MemorySlider.Minimum);
-            var max = ParseLabel(scale.FifthValue, MemorySlider.Maximum);
-            if (max <= min)
-                return;
+            MemorySlider.Minimum = scale.Min;
+            MemorySlider.Maximum = scale.Max;
 
-            MemorySlider.Minimum = min;
-            MemorySlider.Maximum = max;
-
-            var step = scale.Step > 0 ? scale.Step : (max - min) / 4;
+            var step = scale.Step > 0 ? scale.Step : 512;
             MemorySlider.TickFrequency = step;
             MemorySlider.SmallChange = step;
             MemorySlider.LargeChange = step;
@@ -501,12 +608,6 @@ public partial class MenuWindow : Window
         }
     }
 
-    private static double ParseLabel(string label, double fallback)
-        => double.TryParse(label, System.Globalization.NumberStyles.Any,
-                System.Globalization.CultureInfo.InvariantCulture, out var value)
-            ? value
-            : fallback;
-
     private async void SaveButton_OnClick(object? sender, RoutedEventArgs e)
     {
         if (_userData == null) return;
@@ -516,7 +617,8 @@ public partial class MenuWindow : Window
         _userData.InstallationPath = string.IsNullOrWhiteSpace(InstallationPath.Text) ? null : InstallationPath.Text.Trim();
 
         await _userData.Save();
-        ShowSuccess("Settings saved.");
+        SettingsStatusText.Text = "Сохранено";
+        ShowSuccess("Настройки сохранены.");
     }
 
     private async void DefaultButton_OnClick(object? sender, RoutedEventArgs e)
@@ -535,7 +637,8 @@ public partial class MenuWindow : Window
         JavaPathTextBox.Text = string.Empty;
         InstallationPath.Text = new SystemService().GetStorageDirectory().Value;
 
-        ShowSuccess("Settings reset to defaults.");
+        SettingsStatusText.Text = "Сброшено";
+        ShowSuccess("Настройки сброшены.");
     }
 
     private void OpenLogsButton_OnClick(object? sender, RoutedEventArgs e)
@@ -546,7 +649,7 @@ public partial class MenuWindow : Window
 
             if (!Directory.Exists(directory))
             {
-                ShowError("The log folder does not exist yet. Launch the game once and try again.");
+                ShowError("Папка логов ещё не создана. Запустите игру и попробуйте снова.");
                 return;
             }
 
@@ -558,7 +661,7 @@ public partial class MenuWindow : Window
         }
         catch (Exception ex)
         {
-            HandleException("Could not open the log folder", ex);
+            HandleException("Не удалось открыть папку логов", ex);
         }
     }
 
@@ -572,7 +675,7 @@ public partial class MenuWindow : Window
 
             var result = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = "Select Java executable",
+                Title = "Выберите исполняемый файл Java",
                 AllowMultiple = false,
                 SuggestedStartLocation = await ResolveStartFolderAsync(storage, JavaPathTextBox.Text),
                 FileTypeFilter = new[] { new FilePickerFileType("Java Executable") { Patterns = new[] { "java.exe", "javaw.exe" } } }
@@ -585,7 +688,7 @@ public partial class MenuWindow : Window
         }
         catch (Exception ex)
         {
-            HandleException("Failed to select Java executable", ex);
+            HandleException("Не удалось выбрать Java", ex);
         }
     }
 
@@ -603,14 +706,22 @@ public partial class MenuWindow : Window
     /// </summary>
     private void SetStatusLine(string text)
     {
-        string cleanText = text.Trim();
+        string cleanText = StatusTextLocalizer.Localize(text);
         if (string.IsNullOrEmpty(cleanText)) return;
+
+        // Never show raw DTO dumps or JSON payloads in the launcher footer.
+        if (cleanText.Contains("UserDto", StringComparison.OrdinalIgnoreCase) ||
+            cleanText.StartsWith("{", StringComparison.Ordinal) ||
+            cleanText.StartsWith("[", StringComparison.Ordinal))
+        {
+            return;
+        }
 
         if (cleanText.Length > 120)
             cleanText = cleanText.Substring(0, 117) + "...";
 
-        if (!Equals(LogLabel.Content, cleanText))
-            LogLabel.Content = cleanText;
+        if (!string.Equals(LogLabel.Text, cleanText, StringComparison.Ordinal))
+            LogLabel.Text = cleanText;
     }
 
     private void SetNavigationEnabled(bool enabled)
@@ -628,14 +739,6 @@ public partial class MenuWindow : Window
         ShowError($"{context}: {ex.Message}");
     }
 
-    private void TitleBar_PointerPressed(object sender, PointerPressedEventArgs e)
-    {
-        if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
-        {
-            this.BeginMoveDrag(e);
-        }
-    }
-
     private async void OverviewSettings_OnClick(object? sender, RoutedEventArgs e)
     {
         var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
@@ -645,7 +748,7 @@ public partial class MenuWindow : Window
         {
             var result = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions
             {
-                Title = "Select the game installation folder",
+                Title = "Выберите папку установки игры",
                 AllowMultiple = false,
                 SuggestedStartLocation = await ResolveStartFolderAsync(storage, InstallationPath.Text)
             });
@@ -655,7 +758,7 @@ public partial class MenuWindow : Window
         }
         catch (Exception ex)
         {
-            HandleException("Failed to select installation folder", ex);
+            HandleException("Не удалось выбрать папку установки", ex);
         }
     }
 
@@ -694,6 +797,4 @@ public partial class MenuWindow : Window
         authWindow.Show();
         Close();
     }
-
-    private void ExitButton_OnClick(object? sender, RoutedEventArgs e) => Close();
 }
