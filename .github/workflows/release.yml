@@ -32,19 +32,16 @@ jobs:
           if ($tag -match '-(debug|dev|beta)') {
             $config = 'Debug'
             $prerelease = 'true'
-            $envFile = '.env.debug'
             $packId = 'UnderMineDebug'
           } else {
             $config = 'Release'
             $prerelease = 'false'
-            $envFile = '.env.release'
             $packId = 'UnderMine'
           }
 
           @"
           config=$config
           prerelease=$prerelease
-          env_file=$envFile
           pack_id=$packId
           version=$version
           "@ | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
@@ -60,16 +57,20 @@ jobs:
             -o publish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          if (-not (Test-Path ${{ steps.cfg.outputs.env_file }})) {
-            throw "Missing environment file: ${{ steps.cfg.outputs.env_file }}"
-          }
-
-          Copy-Item -LiteralPath ${{ steps.cfg.outputs.env_file }} -Destination publish\.env -Force
-
           # appsettings.json is no longer used by the launcher.
           if (Test-Path publish\appsettings.json) {
             Remove-Item publish\appsettings.json -Force
           }
+
+      - name: Write .env from GitHub secret
+        shell: pwsh
+        env:
+          ENV_FILE: ${{ secrets.ENV_FILE }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:ENV_FILE)) {
+            throw "ENV_FILE is not configured for the ${{ github.ref_name }} environment."
+          }
+          [IO.File]::WriteAllText('publish\.env', $env:ENV_FILE, [Text.UTF8Encoding]::new($false))
 
       - name: Create portable zip
         shell: pwsh

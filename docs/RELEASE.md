@@ -15,7 +15,8 @@
 Workflow `.github/workflows/release.yml`:
 
 - определяет конфигурацию по суффиксу `-debug` / `-dev` / `-beta`;
-- для Debug копирует `.env.debug`, для Release — `.env.release`;
+- берёт содержимое `.env` из GitHub Secret `ENV_FILE` окружения `debug` или
+  `release`;
 - собирает self-contained `win-x64`;
 - создаёт portable zip;
 - собирает Velopack-установщик (`UnderMineDebug` или `UnderMine`);
@@ -53,6 +54,24 @@ Workflow `.github/workflows/release.yml`:
 подтверждения в GitHub UI. В `release` храните только production-секреты
 (например, сертификат подписи `.pfx` и пароль). В `debug` — staging/тестовые
 значения.
+
+### Секрет `ENV_FILE`
+
+Содержимое `.env` не коммитится в репозиторий. В каждом окружении создан секрет
+`ENV_FILE`:
+
+```powershell
+Get-Content .env.debug -Raw |
+  gh secret set ENV_FILE --env debug --repo SKUFIKs/undermine-launcher
+
+Get-Content .env.release -Raw |
+  gh secret set ENV_FILE --env release --repo SKUFIKs/undermine-launcher
+```
+
+`release.yml` записывает секрет в `publish\.env` перед упаковкой. Секрет должен
+содержать только конфигурацию, которая допустима в установщике: он попадает в
+portable zip и Velopack-пакет. Пароли, токены и приватные ключи в `ENV_FILE`
+хранить нельзя.
 
 > GitHub environment policies используют glob-паттерны (`*`, `?`), а не regex.
 > Поэтому `v*` для release — широкая маска; реальное разделение обеспечивает

@@ -18,6 +18,8 @@ artifacts/
 .env
 .env.local
 .env.*.local
+.env.debug
+.env.release
 
 # Logs
 logs/
