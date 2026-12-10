@@ -211,8 +211,8 @@ API выдаёт JWT, список серверов, статусы, клиен�
 
 - Windows 10/11 для готового релиза.
 - [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0) для сборки.
-- Доступ к API UnderMine. URL задаётся в `.env`: `.env.debug` — staging,
-  `.env.release` — production.
+- Доступ к API UnderMine. URL задаётся в `.env`; локальные `.env.debug` /
+  `.env.release` не коммитятся, а CI получает их из GitHub Secret `ENV_FILE`.
 - Java не обязательна: лаунчер может скачать JRE через API, но для этого нужен
   действующий JWT.
 - Свободное место под клиент, JRE и инстансы.
@@ -267,7 +267,7 @@ UnderMineLauncher/
 ├── Assets/                    шрифты, изображения, старые стили
 UnderMine.Tests/               xUnit-тесты
 new icon/                      исходные SVG для иконок (встроены в App.axaml)
-.env.debug / .env.release      конфигурация debug/release-сборок
+.env.example                   шаблон локального .env (реальные env — gitignored)
 build-installers.ps1           локальная сборка установщиков
 ```
 
@@ -283,13 +283,15 @@ dotnet restore UnderMineLauncher.sln
 dotnet build UnderMineLauncher.sln
 ```
 
-Перед запуском создайте `.env` из готового шаблона:
+Перед запуском создайте локальный `.env` из шаблона и укажите API:
 
 ```powershell
-Copy-Item .env.debug .env      # staging
-# или
-Copy-Item .env.release .env    # production
+Copy-Item .env.example .env
+# открой .env и задай API__BaseUrl
 ```
+
+Для локальных установщиков создайте `.env.debug` / `.env.release` из того же
+шаблона — эти файлы gitignored и в репозиторий не попадают.
 
 ```powershell
 dotnet run --project UnderMineLauncher/UnderMineLauncher.csproj
@@ -358,8 +360,10 @@ Logging__LogLevel__Default=Information
 Logging__LogLevel__Microsoft.AspNetCore=Warning
 ```
 
-Шаблоны `.env.debug` (staging) и `.env.release` (production) лежат в репозитории.
-Локальный `.env` не коммитится; не добавляйте в него реальные токены и пароли.
+`.env.example` — единственный шаблон в репозитории. Локальные `.env`,
+`.env.debug` и `.env.release` gitignored. В CI `release.yml` записывает
+`publish\.env` из GitHub Secret `ENV_FILE` окружения `debug` или `release`.
+Не добавляйте в env-файлы реальные токены и пароли.
 
 ### Настройки в UI
 
@@ -859,7 +863,8 @@ dotnet test UnderMineLauncher.sln
 Скрипт:
 
 - делает self-contained `win-x64` publish;
-- копирует `.env.debug` / `.env.release` в publish-каталог как `.env`;
+- берёт локальные `.env.debug` / `.env.release` (gitignored) или пути из
+  `-DebugEnvFile` / `-ReleaseEnvFile` и копирует выбранный файл в `.env`;
 - упаковывает Velopack и печатает путь к `*Setup.exe`;
 - ставит `vpk` глобально, если его нет.
 
@@ -896,8 +901,10 @@ vpk pack \
   `main`/`master` и pull request.
 - `.github/workflows/release.yml` — по тегу `v*`:
   - определяет Debug/Release по суффиксу `-debug` / `-dev` / `-beta`;
-  - копирует `.env.debug` или `.env.release` в `publish\.env`;
-  - собирает `win-x64`, portable zip и Velopack setup;
+  - записывает `publish\.env` из GitHub Secret `ENV_FILE` окружения
+    `debug` или `release`;
+  - собирает `undermine-launcher-<tag>-setup.exe` и
+    `undermine-launcher-<tag>-portable.zip`;
   - публикует GitHub Release (для Debug — Pre-release).
 - `.github/workflows/ci-security.yml` — сборка Debug/Release, проверка уязвимых
   NuGet-пакетов и Gitleaks. CodeQL работает через GitHub default setup
@@ -916,7 +923,7 @@ vpk pack \
 
 | Симптом | Что проверить |
 |---|---|
-| `API base URL is not configured` | Нет `.env` рядом с `UnderMineLauncher.exe` или не задан `API__BaseUrl`; скопируйте `.env.debug` / `.env.release` |
+| `API base URL is not configured` | Нет `.env` рядом с `UnderMineLauncher.exe` или не задан `API__BaseUrl`; создайте `.env` из `.env.example` |
 | `Login failed` / `401` | Логин/пароль, доступность API, `API__BaseUrl` |
 | `403 ACCOUNT_BANNED` | Причина и срок в тексте; обратиться к администрации |
 | `429` | Подождать; сработал rate limit API |

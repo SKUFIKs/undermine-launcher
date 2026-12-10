@@ -49,7 +49,11 @@ param(
 
     [string]$ReleaseVersion = '1.0.0',
 
-    [string]$Runtime = 'win-x64'
+    [string]$Runtime = 'win-x64',
+
+    [string]$DebugEnvFile = '.env.debug',
+
+    [string]$ReleaseEnvFile = '.env.release'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -90,9 +94,14 @@ function Build-Installer {
         [Parameter(Mandatory = $true)][string]$ApiUrl
     )
 
-    $envPath = Join-Path $root $EnvironmentFile
+    $envPath = if ([IO.Path]::IsPathRooted($EnvironmentFile)) {
+        $EnvironmentFile
+    } else {
+        Join-Path $root $EnvironmentFile
+    }
+
     if (-not (Test-Path -LiteralPath $envPath)) {
-        throw "Environment file not found: $envPath"
+        throw "Environment file not found: $envPath. Copy .env.example to $EnvironmentFile and fill the API settings, or pass -DebugEnvFile / -ReleaseEnvFile. Local env files are gitignored; CI reads the ENV_FILE secret."
     }
 
     $workDir = Join-Path $artifactsRoot $Configuration.ToLowerInvariant()
@@ -155,7 +164,7 @@ $built = @()
 if ($Target -in @('Both', 'Debug')) {
     $built += Build-Installer `
         -Configuration 'Debug' `
-        -EnvironmentFile '.env.debug' `
+        -EnvironmentFile $DebugEnvFile `
         -PackId 'UnderMineDebug' `
         -PackVersion $DebugVersion `
         -ApiUrl 'https://staging.undermine.click/'
@@ -164,7 +173,7 @@ if ($Target -in @('Both', 'Debug')) {
 if ($Target -in @('Both', 'Release')) {
     $built += Build-Installer `
         -Configuration 'Release' `
-        -EnvironmentFile '.env.release' `
+        -EnvironmentFile $ReleaseEnvFile `
         -PackId 'UnderMine' `
         -PackVersion $ReleaseVersion `
         -ApiUrl 'https://api.undermine.click/'
