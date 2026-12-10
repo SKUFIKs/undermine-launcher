@@ -5,7 +5,7 @@ namespace UnderMine.Models;
 
 public class ContextData
 {
-    // Default placeholder. Set Api:BaseUrl (or API__BaseUrl in .env) to your own API.
+    // Placeholder used only when no .env / API__BaseUrl is configured.
     public string BaseUrl { get; set; } = "https://api.example.com/";
     public string LoginEndpoint { get; set; } = "/api/v1.0/login";
     public string RegisterEndpoint { get; set; } = "/api/v1.0/register";

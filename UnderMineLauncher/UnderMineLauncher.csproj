@@ -43,8 +43,5 @@
 
 	<ItemGroup>
 		<Content Include="256x256.ico" />
-		<None Update="appsettings.json">
-			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-		</None>
 	</ItemGroup>
 </Project>

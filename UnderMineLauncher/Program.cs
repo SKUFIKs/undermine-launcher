@@ -94,9 +94,15 @@ class Program
         {
             Log.Information("Starting UnderMine Launcher");
 
-            // Build DI container
-            Host = Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder(args)
+            // Build DI container. Configuration comes exclusively from .env / process
+            // environment; appsettings.json is intentionally not loaded.
+            var host = Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder(args)
                 .UseSerilog()
+                .ConfigureAppConfiguration((_, configuration) =>
+                {
+                    configuration.Sources.Clear();
+                    configuration.AddEnvironmentVariables();
+                })
                 .ConfigureServices((context, services) =>
                 {
                     // Configuration
@@ -139,6 +145,19 @@ class Program
                     services.AddLogging();
                 })
                 .Build();
+
+            Host = host;
+
+            // Fail fast instead of silently talking to the placeholder API URL when
+            // the installer is missing its .env file.
+            var contextData = host.Services.GetRequiredService<ContextData>();
+            if (string.IsNullOrWhiteSpace(contextData.BaseUrl) ||
+                contextData.BaseUrl.Contains("example.com", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    "API base URL is not configured. Put a .env file next to UnderMineLauncher.exe " +
+                    "with API__BaseUrl=... (see .env.debug / .env.release).");
+            }
 
             BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         }

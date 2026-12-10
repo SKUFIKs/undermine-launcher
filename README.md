@@ -1,18 +1,19 @@
 # UnderMine Launcher
 
 Настольный лаунчер для игровых серверов **UnderMine**. Отвечает за вход игрока, выбор
-сервера, синхронизацию клиента Minecraft по манифесту, установку Java, запуск игры и
-отправку краш-репортов.
+сервера и его live-статус, синхронизацию клиента Minecraft по манифесту, установку Java,
+запуск игры и отправку краш-репортов.
 
 Лаунчер работает в паре с [`undermine-api`](https://github.com/SKUFIKs/undermine-api):
-API выдаёт JWT, список серверов, клиентский манифест и Java runtime, а файлы сборки
-раздаются через CDN/S3.
+API выдаёт JWT, список серверов, статусы, клиентский манифест и Java runtime, а файлы
+сборки раздаются через CDN/S3.
 
 ---
 
 ## Содержание
 
 - [Возможности](#возможности)
+- [UI и навигация](#ui-и-навигация)
 - [Архитектура](#архитектура)
 - [Стек](#стек)
 - [Требования](#требования)
@@ -20,6 +21,7 @@ API выдаёт JWT, список серверов, клиентский ман
 - [Быстрый старт](#быстрый-старт)
 - [Конфигурация](#конфигурация)
 - [Контракт с API](#контракт-с-api)
+- [Статусы серверов](#статусы-серверов)
 - [Как работает запуск](#как-работает-запуск)
 - [Синхронизация файлов](#синхронизация-файлов)
 - [Java runtime](#java-runtime)
@@ -38,13 +40,17 @@ API выдаёт JWT, список серверов, клиентский ман
 
 - Вход и регистрация через API UnderMine с подтверждением аккаунта в Telegram.
 - Автологин по сохранённому JWT с проверкой токена на сервере.
-- «Запомнить меня» для логина; пароль хранится в зашифрованном виде (см.
-  [ограничения](#известные-ограничения)).
+- «Запомнить меня»: логин и зашифрованный пароль сохраняются в `settings.json`
+  (см. [ограничения](#безопасность-и-приватность)).
 - Список активных серверов с кэшем на диске и выбором сервера по умолчанию.
-- Живые статусы серверов из `/servers/status`: онлайн/офлайн, игроки, пинг, TPS,
-  аптайм и время последней проверки; список обновляется раз в минуту.
+- Live-статусы серверов из `/servers/status`:
+  - зелёная/красная/серая точка и число игроков в списке;
+  - статус и число игроков в шапке выбранного сервера;
+  - обновление раз в минуту;
+  - при недоступности статусов — «Нет данных», список продолжает работать.
 - Синхронизация клиента по манифесту:
   - параллельная загрузка файлов;
+  - ZIP-чанки для мелких файлов;
   - проверка размера и SHA-256;
   - атомарная замена через `.tmp`;
   - защита от path traversal;
@@ -56,7 +62,7 @@ API выдаёт JWT, список серверов, клиентский ман
   - путь, указанный пользователем;
   - ранее скачанный runtime;
   - системная Java (`JAVA_HOME`, `PATH`, стандартные каталоги);
-  - скачивание Temurin JRE с API с проверкой SHA-256.
+  - скачивание Temurin JRE с API с проверкой размера и SHA-256.
 - Запуск Minecraft:
   - classpath и module path из профиля загрузчика;
   - извлечение natives под текущую ОС/архитектуру;
@@ -72,6 +78,73 @@ API выдаёт JWT, список серверов, клиентский ман
 
 ---
 
+## UI и навигация
+
+Интерфейс построен на Avalonia 11.3.10 с собственной тёмной темой и дизайн-токенами
+(`Styles/DesignTokens.axaml`, `Styles/Controls.axaml`). Окна создаются кодом (через DI
+и явные конструкторы), а не через runtime XAML loader.
+
+### AuthWindow
+
+- Вход: логин, пароль, показать/скрыть пароль, «Запомнить меня».
+- Регистрация: логин 3–16 символов (латиница и цифры), пароль не короче 8 символов;
+  подтверждение пароля.
+- Telegram: кнопка **«Открыть Telegram»**, копирование команды, ввод 6-значного кода,
+  повторная отправка ссылки с cooldown и возврат к входу.
+- Автологин: при наличии `session.json` токен проверяется через `/validate-token`;
+  при ошибке показывается обычный вход.
+
+### MenuWindow
+
+Левая панель:
+
+- **Серверы** — стартовая вкладка;
+- **Профиль**;
+- **Настройки**;
+- выход из аккаунта;
+- версия лаунчера.
+
+Вкладка **Серверы**:
+
+- список серверов: иконка, название, версия, загрузчик, цветная точка статуса и число
+  игроков;
+- hero-карточка выбранного сервера: название, загрузчик, версия, статус, игроки,
+  адрес (копируется по клику), блок «О сборке»;
+- нижняя панель запуска: статусная строка, прогресс-бар, кнопка **ИГРАТЬ**.
+  Во время установки кнопка превращается в **ОТМЕНА**, после запуска — в **ЗАПУЩЕНА**.
+
+Вкладка **Профиль**:
+
+- имя игрока, роль, UUID с кнопкой копирования;
+- время игры, убийства, смерти.
+
+Вкладка **Настройки**:
+
+- память (слайдер);
+- путь к Java;
+- папка установки;
+- **Сохранить**, **Сбросить**, **Открыть логи**.
+
+### Статусы в интерфейсе
+
+- Зелёная точка — `Онлайн`.
+- Красная точка — `Офлайн`.
+- Серая точка — `Нет данных` (статус ещё не получен или `/servers/status` недоступен).
+- В списке и шапке показываются только статус и число игроков.
+- Пинг, TPS, аптайм и время последней проверки в лаунчере **не отображаются** — они
+  доступны в API и админ-панели.
+- Офлайн-статус не блокирует **ИГРАТЬ**: сервер может быть ещё не запущен.
+
+### CrashWindow и уведомления
+
+- `CrashWindow` показывает контекст ошибки, пути к логам, кнопки копирования и открытия
+  папки, а также чекбокс согласия на отправку.
+- Короткие ошибки и успешные действия показываются через `ToastControl`.
+- Статусная строка внизу локализуется `StatusTextLocalizer`; длинные сообщения
+  обрезаются, JSON/DTO-дампы не показываются.
+
+---
+
 ## Архитектура
 
 ```text
@@ -80,15 +153,15 @@ API выдаёт JWT, список серверов, клиентский ман
 └─────────┬──────────┘
           │ JWT
           ▼
-┌────────────────────┐       GET /servers, /user_data, /manifest
-│     MenuWindow     │ ────────────────────────────────────────┐
-│  серверы, профиль, │                                         │
+┌────────────────────┐   GET /servers, /servers/status,
+│     MenuWindow     │   /user_data, /manifest
+│  серверы, профиль, │ ────────────────────────────────────────┐
 │  настройки, PLAY   │                                         ▼
 └─────────┬──────────┘                              ┌──────────────────┐
           │                                         │   UnderMine API  │
-          ▼                                         │  auth / builds   │
-┌────────────────────┐    manifest + file URLs      └────────┬─────────┘
-│     InstallGame    │ ◀─────────────────────────────────────┘
+          ▼                                         │ auth / statuses  │
+┌────────────────────┐    manifest + file URLs      │ builds / Java    │
+│     InstallGame    │ ◀─────────────────────────────────────────────┘
 │ manifest → sync →  │
 │ natives → Java →   │       HTTPS / CDN
 │ launch             │ ───────────────────────────▶ S3 / CDN
@@ -104,17 +177,19 @@ API выдаёт JWT, список серверов, клиентский ман
 
 | Сервис | Ответственность |
 |---|---|
-| `AuthService` | login / register / Telegram confirm / validate-token |
-| `UserClient` | user_data, statistics, servers, manifest |
+| `AuthService` | login / register / Telegram confirm / resend / validate-token |
+| `UserClient` | user_data, statistics, servers, statuses, manifest |
 | `SessionStore` | сохранение JWT между запусками |
-| `ProfileManager` | настройки лаунчера |
-| `ServerListCache` | кэш списка серверов |
-| `ClientSyncService` | синхронизация и prune файлов |
+| `ProfileManager` | настройки лаунчера и «Запомнить меня» |
+| `ServerListCache` | кэш последнего списка серверов |
+| `ClientSyncService` | синхронизация, ZIP-чанки и prune файлов |
 | `JavaRuntimeService` | поиск/скачивание JRE |
 | `ProcessLauncher` | сборка аргументов и запуск Java-процесса |
 | `InstallGame` | полный сценарий установки и запуска |
 | `ProgressService` | прогресс, логи, системная информация |
+| `StatusTextLocalizer` | локализация статусов нижней панели |
 | `ReportService` / `CrashReporter` | краш-репорты и отправка |
+| `SystemService` | пути хранения, device id, память, железо |
 
 ---
 
@@ -122,12 +197,13 @@ API выдаёт JWT, список серверов, клиентский ман
 
 - **.NET 9**, C#.
 - **Avalonia 11.3.10** — кроссплатформенный UI (релиз сейчас Windows-only).
-- `Microsoft.Extensions.Hosting` / DI / Configuration.
-- **Serilog** — консоль + файлы.
-- **Velopack** — установка, обновление и упаковка Windows-релиза.
+- **Microsoft.Extensions.Hosting** / DI / Configuration.
+- **Serilog** — консоль, rolling-логи и отдельный лог на каждый запуск.
+- **Velopack 0.0.1298** — установка, обновление и упаковка Windows-релиза.
 - **GitInfo** — версия и commit в UI/логах.
 - **xUnit** — тесты.
-- `DotNetEnv` — `.env` для разработки и локальных переопределений.
+- **DotNetEnv** — конфигурация только через `.env`.
+- **Montserrat** — шрифты интерфейса.
 
 ---
 
@@ -135,8 +211,8 @@ API выдаёт JWT, список серверов, клиентский ман
 
 - Windows 10/11 для готового релиза.
 - [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0) для сборки.
-- Доступ к API UnderMine (`https://staging.undermine.click/` по умолчанию в
-  `appsettings.json`; для продакшена укажите `https://api.undermine.click/`).
+- Доступ к API UnderMine. URL задаётся в `.env`: `.env.debug` — staging,
+  `.env.release` — production.
 - Java не обязательна: лаунчер может скачать JRE через API, но для этого нужен
   действующий JWT.
 - Свободное место под клиент, JRE и инстансы.
@@ -149,12 +225,12 @@ API выдаёт JWT, список серверов, клиентский ман
 UnderMineLauncher/
 ├── Program.cs                 bootstrap, DI, Serilog, Velopack hooks
 ├── App.axaml / App.axaml.cs   Avalonia application, crash dispatcher
-├── appsettings.json           конфигурация API по умолчанию
 ├── Core/
 │   ├── Network/
 │   │   ├── AuthService.cs     login/register/telegram/validate-token
-│   │   ├── UserClient.cs      user data, servers, manifest
-│   │   └── ApiException.cs    статус + код + сообщение API
+│   │   ├── UserClient.cs      user data, servers, statuses, manifest
+│   │   ├── ApiException.cs    статус + код + сообщение API
+│   │   └── TelegramLink.cs    разбор/нормализация ссылок бота
 │   └── Game/
 │       ├── InstallGame.cs     сценарий установки и запуска
 │       ├── ClientSyncService.cs
@@ -167,8 +243,9 @@ UnderMineLauncher/
 │       └── PathSafety.cs
 ├── Models/
 │   ├── ContextData.cs         DTO конфигурации и пользователя
-│   ├── BuildManifest.cs       манифест и политики
-│   ├── ServerInfo.cs
+│   ├── BuildManifest.cs       манифест, файлы и ZIP-чанки
+│   ├── ServerInfo.cs          сервер и конфиг
+│   ├── ServerStatus.cs        статус API + bindable ServerListItem
 │   ├── JavaRuntimeDescriptor.cs
 │   └── SystemMetadata.cs
 ├── Services/
@@ -177,13 +254,21 @@ UnderMineLauncher/
 │   ├── ServerListCache.cs
 │   ├── ProgressServices.cs
 │   ├── SystemService.cs
+│   ├── StatusTextLocalizer.cs
 │   ├── CrashReporter.cs
 │   ├── ReportBundle.cs
 │   └── ReportService.cs
-└── IU/
-    ├── Views/                 AuthWindow, MenuWindow, CrashWindow
-    └── Controls/              progress, toast
+├── IU/
+│   ├── Views/                 AuthWindow, MenuWindow, CrashWindow
+│   └── Controls/              ProgressView, ToastControl, TitleBar
+├── Styles/
+│   ├── DesignTokens.axaml     цвета, отступы, радиусы, типографика
+│   └── Controls.axaml         стили контролов, карточек, списка серверов
+├── Assets/                    шрифты, изображения, старые стили
 UnderMine.Tests/               xUnit-тесты
+new icon/                      исходные SVG для иконок (встроены в App.axaml)
+.env.debug / .env.release      конфигурация debug/release-сборок
+build-installers.ps1           локальная сборка установщиков
 ```
 
 ---
@@ -196,69 +281,85 @@ cd undermine-launcher
 
 dotnet restore UnderMineLauncher.sln
 dotnet build UnderMineLauncher.sln
+```
 
+Перед запуском создайте `.env` из готового шаблона:
+
+```powershell
+Copy-Item .env.debug .env      # staging
+# или
+Copy-Item .env.release .env    # production
+```
+
+```powershell
 dotnet run --project UnderMineLauncher/UnderMineLauncher.csproj
 ```
 
-Для локального API:
+`appsettings.json` больше не используется: все настройки API читаются из `.env`.
+Для локального API укажите в `.env`:
 
 ```env
-# .env рядом с UnderMineLauncher.exe или в корне репозитория при dotnet run
 API__BaseUrl=http://127.0.0.1:5000
 ```
 
-Без `.env` используется `Api:BaseUrl` из `appsettings.json` — по умолчанию
-`https://staging.undermine.click/`.
-
 При первом запуске можно войти существующим аккаунтом или зарегистрировать новый.
 Для регистрации: логин 3–16 символов, только латиница и цифры; пароль 8–72 байта.
+Логин при входе намеренно не проверяется по этим правилам, чтобы старые аккаунты
+с другими параметрами могли войти.
 
 После создания аккаунта лаунчер открывает шаг подтверждения: кнопка **«Открыть Telegram»**
-запускает deep link бота, а полученный от бота 6-значный код вводится в лаунчере. Только после
-этого API выдаёт JWT и открывает главное окно. Если аккаунт уже создан, но не подтверждён,
-при входе лаунчер автоматически предложит тот же шаг и новую ссылку.
+запускает deep link бота, а полученный от бота 6-значный код вводится в лаунчере. Только
+после этого API выдаёт JWT и открывает главное окно. Если аккаунт уже создан, но не
+подтверждён, при входе лаунчер автоматически предложит тот же шаг и новую ссылку.
 
 ---
 
 ## Конфигурация
 
-Источники:
+Настройки читаются только из `.env` (и переменных окружения процесса):
 
-1. `appsettings.json` рядом с приложением;
-2. переменные окружения (включая значения, загруженные из `.env`);
-3. `.env` рядом с исполняемым файлом; если его нет — `.env` в текущем каталоге
-   (удобно при `dotnet run`).
+1. `.env` рядом с `UnderMineLauncher.exe`;
+2. если его нет — `.env` в текущем каталоге (удобно при `dotnet run`);
+3. переменные окружения процесса (например, `API__BaseUrl=...`).
 
-`.env` загружается через `DotNetEnv` **до** построения конфигурации, поэтому его
-значения перекрывают `appsettings.json`.
+`appsettings.json` не используется. `DotNetEnv` загружает `.env` **до** построения
+конфигурации, а `Program.cs` очищает стандартные источники и оставляет только
+переменные окружения. Если `API__BaseUrl` не задан, лаунчер завершается с понятной
+ошибкой, а не обращается к placeholder-URL.
 
 ### Параметры API
 
-| Ключ `appsettings` | Переменная `.env` | По умолчанию | Назначение |
-|---|---|---|---|
-| `Api:BaseUrl` | `API__BaseUrl` | `https://staging.undermine.click/` | Базовый URL API |
-| `Api:LoginEndpoint` | `API__LoginEndpoint` | `/api/v1.0/login` | Вход |
-| `Api:RegisterEndpoint` | `API__RegisterEndpoint` | `/api/v1.0/register` | Регистрация |
-| `Api:ValidateTokenEndpoint` | `API__ValidateTokenEndpoint` | `/api/v1.0/validate-token` | Проверка токена |
-| `Api:TelegramConfirmEndpoint` | `API__TelegramConfirmEndpoint` | `/api/v1.0/auth/telegram/confirm` | Подтверждение кода из Telegram |
-| `Api:TelegramResendEndpoint` | `API__TelegramResendEndpoint` | `/api/v1.0/auth/telegram/resend` | Новая ссылка на бота |
-| `Api:UserInfoEndpoint` | `API__UserInfoEndpoint` | `/api/v1.0/user_data` | Профиль |
-| `Api:UserStatsEndpoint` | `API__UserStatsEndpoint` | `/api/v1.0/user_data/statistics` | Статистика |
-| `Api:ServerListEndpoint` | `API__ServerListEndpoint` | `/api/v1.0/servers` | Серверы |
-| `Api:ServerStatusEndpoint` | `API__ServerStatusEndpoint` | `/api/v1.0/servers/status` | Статусы серверов |
-| `Api:JavaRuntimeEndpoint` | `API__JavaRuntimeEndpoint` | `/api/v1.0/java` | Java runtime |
-| `Api:ReportsEndpoint` | `API__ReportsEndpoint` | `/api/v1.0/reports` | Краш-репорты |
+| Переменная `.env` | По умолчанию | Назначение |
+|---|---|---|
+| `API__BaseUrl` | — (обязательно) | Базовый URL API |
+| `API__LoginEndpoint` | `/api/v1.0/login` | Вход |
+| `API__RegisterEndpoint` | `/api/v1.0/register` | Регистрация |
+| `API__ValidateTokenEndpoint` | `/api/v1.0/validate-token` | Проверка токена |
+| `API__TelegramConfirmEndpoint` | `/api/v1.0/auth/telegram/confirm` | Подтверждение кода из Telegram |
+| `API__TelegramResendEndpoint` | `/api/v1.0/auth/telegram/resend` | Новая ссылка на бота |
+| `API__UserInfoEndpoint` | `/api/v1.0/user_data` | Профиль |
+| `API__UserStatsEndpoint` | `/api/v1.0/user_data/statistics` | Статистика |
+| `API__ServerListEndpoint` | `/api/v1.0/servers` | Серверы |
+| `API__ServerStatusEndpoint` | `/api/v1.0/servers/status` | Статусы серверов |
+| `API__JavaRuntimeEndpoint` | `/api/v1.0/java` | Java runtime |
+| `API__ReportsEndpoint` | `/api/v1.0/reports` | Краш-репорты |
 
 Пример `.env`:
 
 ```env
-API__BaseUrl=https://api.undermine.click/
+# Debug / staging
+API__BaseUrl=https://staging.undermine.click/
+# Release / production
+# API__BaseUrl=https://api.undermine.click/
+
+API__ServerStatusEndpoint=/api/v1.0/servers/status
 API__ReportsEndpoint=/api/v1.0/reports
 Logging__LogLevel__Default=Information
 Logging__LogLevel__Microsoft.AspNetCore=Warning
 ```
 
-Не коммитьте `.env` с реальными токенами и паролями.
+Шаблоны `.env.debug` (staging) и `.env.release` (production) лежат в репозитории.
+Локальный `.env` не коммитится; не добавляйте в него реальные токены и пароли.
 
 ### Настройки в UI
 
@@ -266,12 +367,17 @@ Logging__LogLevel__Microsoft.AspNetCore=Warning
 
 | Настройка | Поведение |
 |---|---|
-| **Memory** | По умолчанию `6144` МБ; слайдер строится от `4096` до `min(RAM, 16384)`; значение сохраняется в `settings.json` |
+| **Memory** | По умолчанию `6144` МБ; минимум `2048` МБ, максимум `floor((RAM − 2048) / 1024) × 1024`; шаг `512`; на шкале 5 подписей в GB; значение сохраняется в `settings.json` |
 | **Game installation path** | Корень для `instances/<Server>` и `runtime`; по умолчанию каталог хранения лаунчера |
 | **Java executable** | Необязательный путь к `java.exe`/`java`; если пусто — автопоиск/скачивание |
 | **Save** | Сохраняет память, Java и путь установки |
 | **Default** | Сбрасывает память на `6144`, очищает Java и путь установки |
-| **Open logs** | Открывает каталог текущих сессионных логов |
+| **Open logs** | Открывает каталог сессионных логов `launcher-logs/` |
+
+«Запомнить меня» находится в окне входа: при успешном логине логин и зашифрованный
+пароль сохраняются в `settings.json`.
+
+Статусы серверов обновляются раз в **60 секунд**; отдельной настройки интервала нет.
 
 ---
 
@@ -285,7 +391,8 @@ X-Launcher-Version: <version>
 User-Agent: UnderMineLauncher/<version>
 ```
 
-`X-Launcher-Version` и `User-Agent` добавляются ко всем запросам `HttpClient`.
+`X-Launcher-Version` и `User-Agent` добавляются к запросам общего `HttpClient`.
+Краш-репорты отправляются отдельным клиентом и тоже добавляют эти заголовки.
 Серверная проверка минимальной версии лаунчера пока не реализована.
 
 ### Используемые эндпоинты
@@ -307,6 +414,55 @@ User-Agent: UnderMineLauncher/<version>
 | `GET` | `/api/v1.0/java/{major}/download?os=&arch=` | Архив JRE |
 | `POST` | `/api/v1.0/reports` | Краш-репорт (`multipart/form-data`) |
 
+### Статус сервера
+
+`GET /servers/status` возвращает массив статусов только активных серверов. Основные
+поля:
+
+| Поле | Смысл |
+|---|---|
+| `serverId` | ID сервера из `/servers` |
+| `serverName`, `address` | Название и адрес |
+| `isOnline` | Сервер ответил на Server List Ping |
+| `playersOnline`, `playersMax` | Игроки онлайн |
+| `versionName`, `motd` | Версия и MOTD из ping-ответа |
+| `latencyMs` | Пинг |
+| `lastCheckedAt` | Время последней проверки; `null` — сервер ещё не проверялся |
+| `lastSuccessAt` | Время последнего успешного ping |
+| `lastError` | Причина, если сервер офлайн |
+| `metricsConfigured` | Настроен ли Prometheus exporter |
+| `tps`, `mspt`, `uptimeSeconds` | Метрики exporter, если он доступен |
+| `apiUptimeSeconds`, `onlineSince` | Аптайм по наблюдению API |
+| `metricsCheckedAt`, `metricsLastSuccessAt`, `metricsError` | Состояние scrape метрик |
+
+Важно:
+
+- `lastCheckedAt == null` — статус ещё неизвестен, а не «офлайн».
+- `isOnline == false` при `lastCheckedAt != null` — сервер офлайн; причина в `lastError`.
+- `tps`, `mspt`, `uptimeSeconds` заполняются только при настроенном `MetricsUrl` у сервера.
+- `GET /servers/status` требует JWT; если запрос не удался, лаунчер показывает
+  «Нет данных» и продолжает работать со списком серверов.
+
+### Java runtime descriptor
+
+`GET /java/{major}?os=&arch=` возвращает:
+
+```json
+{
+  "major": 21,
+  "os": "windows",
+  "arch": "x64",
+  "version": "21.0.5+11",
+  "fileName": "OpenJDK21U-jre_x64_windows_hotspot_21.0.5_11.zip",
+  "sizeBytes": 51234567,
+  "sha256": "…",
+  "downloadUrl": "https://api.undermine.click/api/v1.0/java/21/download?…"
+}
+```
+
+Лаунчер проверяет `major`, `os`, `arch`, размер и SHA-256, затем распаковывает архив.
+`downloadUrl` принимается только с тем же хостом, схемой и портом, что и `API__BaseUrl`.
+
 ### Важные поля
 
 - **`realName`** — оригинальное написание имени (`SKUF`). Именно оно передаётся в игру
@@ -316,10 +472,21 @@ User-Agent: UnderMineLauncher/<version>
 - **`deviceId`** — SHA-256 от стабильного идентификатора машины; генерируется
   `SystemService`, а не вводится вручную.
 
+### Адрес сервера и SRV
+
+`server_manifests.ip_address` поддерживает `host`, `host:port` и `[ipv6]:port`.
+
+- Лаунчер передаёт адрес в `servers.dat` как есть; для адреса без порта Minecraft сам
+  резолвит SRV-запись `_minecraft._tcp.<host>`.
+- В актуальной версии API монитор статусов тоже резолвит SRV, если порт не указан;
+  явный `host:port` имеет приоритет. Это описано в README API.
+- Если статус «онлайн», а сервер выключен, проверьте, что домен/SRV указывают на нужный
+  сервер, а не на другой сервер на порту 25565.
+
 ### Ошибки API
 
-`UserClient` и `ReportService` разбирают JSON-ответ и выбрасывают `ApiException` с
-HTTP-статусом, кодом и сообщением. UI показывает серверный текст:
+`UserClient`, `JavaRuntimeService` и `ReportService` разбирают JSON-ответ и выбрасывают
+`ApiException` с HTTP-статусом, кодом и сообщением. UI показывает серверный текст:
 
 | Статус | Поведение |
 |---|---|
@@ -337,6 +504,35 @@ HTTP-статусом, кодом и сообщением. UI показывае
 
 ---
 
+## Статусы серверов
+
+### Как загружаются
+
+1. Лаунчер запрашивает `/servers` и сохраняет список в `servers.json`.
+2. Затем запрашивает `/servers/status` и сопоставляет статусы по `serverId`.
+3. Список отображается с точками статуса и числом игроков.
+4. Каждые 60 секунд статусы обновляются; элементы списка обновляются на месте, поэтому
+   выделение и позиция не сбрасываются.
+5. Если `/servers/status` недоступен, показывается «Нет данных»; сам список и запуск
+   игры продолжают работать.
+
+### Что показывается
+
+- В списке: цветная точка и `playersOnline/playersMax` (например, `1/7`).
+- В шапке выбранного сервера: точка, `Онлайн` / `Офлайн` / `Нет данных` и число игроков.
+- Пинг, TPS, аптайм и время последней проверки в лаунчере не показываются. Они есть в
+  админ-панели API и в ответе `/servers/status`.
+- Офлайн-статус не блокирует **ИГРАТЬ**.
+
+### TPS
+
+TPS не входит в Server List Ping. Он появляется только если у сервера в API настроен
+`MetricsUrl` на Prometheus exporter. Если TPS не отображается в админке, проверьте
+`MetricsUrl`, доступность exporter с хоста API и `metricsError` в статусе. Лаунчер TPS
+не показывает.
+
+---
+
 ## Как работает запуск
 
 `InstallGame.InstallAndLaunchGame` выполняет шаги:
@@ -350,34 +546,42 @@ HTTP-статусом, кодом и сообщением. UI показывае
    прекращается с понятной ошибкой.
 4. **Синхронизация.** `ClientSyncService.SyncAsync` скачивает/проверяет файлы и
    удаляет устаревшие (см. ниже).
-5. **Natives.** Из `libraries/**-natives-<platform>.jar` извлекаются файлы под
+5. **Natives.** Из `libraries/**-natives-<classifier>.jar` извлекаются файлы под
    текущую ОС/архитектуру в `<instance>/natives`.
 6. **Java.** `JavaRuntimeService` подбирает JRE с версией не ниже `javaVersion` из
    манифеста.
 7. **Первый запуск.** Если маркера `launched.marker` нет, в `options.txt`
    выставляется `fullscreen:true`. Дальше лаунчер не трогает выбор игрока.
-8. **servers.dat.** Выбранный сервер добавляется/обновляется в списке multiplayer,
-   существующие записи сохраняются.
+8. **servers.dat.** Выбранный сервер добавляется/обновляется в списке multiplayer:
+   запись ставится первой, существующие записи сохраняются, скрытая запись с тем же
+   именем/адресом снова становится видимой.
 9. **Процесс.** `ProcessLauncher` собирает аргументы и запускает Java. Пока процесс
-   жив, повторный запуск заблокирован; после выхода UI показывает результат.
+   жив, повторный запуск заблокирован; после выхода UI показывает результат, а при
+   ошибке открывает `CrashWindow`.
 
 ### Аргументы и окружение
 
-- `-Xmx` — из настроек памяти (минимум 1024 МБ), `-Xms` — половина, но не более
-  2048 МБ.
+- `-Xmx` — из настроек памяти (минимум 1024 МБ).
+- `-Xms` — `max(512, min(память / 2, 2048))` МБ.
 - `-Djava.library.path` и `-Dorg.lwjgl.librarypath` указывают на `natives/`.
 - Classpath строится по version JSON цепочке `inheritsFrom`: версия + библиотеки
   загрузчика, без natives-архивов и без дублей module path.
-- Для Forge/NeoForge при необходимости добавляется `--add-modules ALL-MODULE-PATH`.
+- Для Forge/NeoForge при необходимости добавляется `--add-modules ALL-MODULE-PATH`,
+  если такого аргумента ещё нет.
 - `--username` / `${auth_player_name}` получают **`realName`**, а не lower-case логин.
+- Поддерживаются плейсхолдеры `${version}`, `${game_directory}`, `${assets_root}`,
+  `${assets_index_name}`, `${auth_uuid}`, `${auth_access_token}`, `${user_type}`,
+  `${version_type}`, `${library_directory}`, `${classpath_separator}`,
+  `${natives_directory}`, `${launcher_name}`, `${launcher_version}` и другие.
 - В окружение игры передаются:
-  - `UNDERMINE_AUTH_TOKEN` — JWT;
+  - `UNDERMINE_AUTH_TOKEN` — JWT (authmod может использовать вместо аргумента);
   - `UNDERMINE_API_URL` — базовый URL API;
   - `UNDERMINE_DEVICE_ID` — device id;
   - `JAVA_HOME` — каталог выбранной JRE;
   - `GAME_DIR` — каталог инстанса.
 
-Токен маскируется в логах запуска.
+Токен маскируется в логах запуска: и точное значение, и JWT-подобные аргументы
+заменяются на `***`.
 
 ---
 
@@ -385,7 +589,7 @@ HTTP-статусом, кодом и сообщением. UI показывае
 
 `ClientSyncService` сравнивает локальные файлы с манифестом:
 
-1. Удаляет старые `*.tmp`.
+1. Удаляет старые `*.tmp` после прерванной синхронизации.
 2. Проверяет свободное место (верхняя оценка по сумме размеров манифеста).
 3. Для каждого файла манифеста:
    - `PRESERVE` — не перезаписывает существующий, восстанавливает только отсутствующий;
@@ -393,14 +597,36 @@ HTTP-статусом, кодом и сообщением. UI показывае
    - `FORCE_SYNC` — сравнивает размер и SHA-256, при отличии скачивает.
 4. Собирает локальные файлы, которых нет в манифесте и которые не защищены, и
    удаляет их.
-5. Если API прислал `bundles[]`, сначала скачивает ZIP-чанки (до 4 параллельно),
-   проверяет SHA-256 чанка и каждого файла и распаковывает только недостающие
-   элементы. Один файл из чанка скачивается напрямую; при ошибке чанка — откат на
-   прямые URL.
+5. Если API прислал `bundles[]`, сначала скачивает ZIP-чанки (до 4 параллельно).
+   Если из чанка нужен только один файл и у него есть прямой URL, скачивается прямой
+   файл; иначе — чанк. Проверяются SHA-256 чанка и каждого файла, распаковываются
+   только недостающие элементы. При ошибке чанка его файлы скачиваются по прямым URL.
 6. Остальные файлы (крупные и не попавшие в чанки) скачиваются параллельно (до 10
    потоков) с 3 попытками и экспоненциальной паузой; запись идёт во временный `.tmp`
    с атомарной заменой.
 7. Удаляет опустевшие каталоги после prune.
+
+### Прогресс синхронизации
+
+Прогресс стадии `sync` делится на фазы:
+
+- проверка локальных файлов — `0–25%`;
+- ZIP-чанки и крупные файлы — `25–98%`;
+- удаление устаревших файлов — `98–100%`.
+
+Во время проверки локальных файлов статус обновляется каждые 100 файлов:
+`Проверка локальных файлов 100/4139...`. Затем нижняя панель показывает:
+
+- `Загрузка чанков: 18 (129,6 MB)...`
+- `Загрузка чанков: 100/3801`
+- `Чанки загружены: 129,6 MB / 129,6 MB at 2,6 MB/s`
+- `Загрузка файлов: 338 (1,1 GB)...`
+- `Загружено 338/338 (1,1 GB) at 4,7 MB/s`
+- `Удаление устаревших файлов: 12...`
+- `Файлы синхронизированы.`
+
+Скорость и счётчики обновляются в той же строке; сообщения о загрузке не скрываются.
+Локализация вынесена в `StatusTextLocalizer` и покрыта тестами.
 
 ### Защищённые пути
 
@@ -435,7 +661,8 @@ manifest.json, launched.marker
 
 `PathSafety.ResolveUnderRoot` нормализует путь и проверяет, что он остаётся внутри
 каталога инстанса. Абсолютные пути и `..` отклоняются — скомпрометированный манифест
-не сможет записать или удалить файл вне игры.
+не сможет записать или удалить файл вне игры. Проверка используется для загрузки,
+prune и извлечения natives.
 
 ---
 
@@ -460,7 +687,7 @@ manifest.json, launched.marker
 
 API скачивает Temurin с Adoptium один раз и кэширует архив; лаунчер не обращается к
 Adoptium/GitHub напрямую. Ссылка `downloadUrl` принимается только с тем же хостом,
-схемой и портом, что и `Api:BaseUrl`, поэтому JWT не уйдёт на чужой сервер.
+схемой и портом, что и `API__BaseUrl`, поэтому JWT не уйдёт на чужой сервер.
 
 ---
 
@@ -483,8 +710,10 @@ Adoptium/GitHub напрямую. Ссылка `downloadUrl` принимает�
   - `title`, `summary`, версии, ОС, `serverName`, `deviceId`, `consent=true`,
     `consentVersion`;
   - файлы `launcherLog`, `minecraftDebug`, `minecraftCrash`, `minecraftLatest`;
+- объединяет лог лаунчера (до 4 МБ) и локальный краш-репорт (до 2 МБ) в один
+  `launcherLog`;
+- каждый Minecraft-файл читается с хвоста и ограничивается 6 МБ;
 - вырезает JWT, `--accessToken`, `Bearer`-токены и `password=...` из текста;
-- ограничивает каждое вложение 6 МБ; лог лаунчера — 4 МБ + краш-репорт 2 МБ;
 - использует Bearer-токен, если сессия есть; иначе API принимает анонимный отчёт с
   `deviceId`.
 
@@ -532,6 +761,9 @@ instances/<Server>/    игровые инстансы
 │   └── ...
 └── runtime/jre-<major>/
 ```
+
+Старые сборки хранили `settings.json` во вложенной папке `UnderMine/UnderMine/`;
+`ProfileManager` переносит его в `UnderMine/settings.json` при первом запуске.
 
 Удаление `settings.json` сбрасывает настройки, `session.json` — сессию,
 `servers.json` — кэш серверов. Удаление `instances/<Server>/` заставляет лаунчер
@@ -589,21 +821,58 @@ instances/<Server>/    игровые инстансы
 dotnet test UnderMineLauncher.sln
 ```
 
-Сейчас **97 тестов**. Покрыто: path safety и prune-политики, синхронизация/classpath,
-ZIP-чанки и их распаковка, локализация статусов прогресса, статусы серверов,
-извлечение natives, Java runtime и API-загрузка JRE, настройки/профиль, сессия,
-прогресс, системные метаданные, `UserDto.realName`, краш-репорты, `servers.dat`,
-first-launch.
+Сейчас **97 тестов**. Покрыто:
+
+- path safety и prune-политики;
+- синхронизация, classpath и ZIP-чанки;
+- локализация статусов прогресса;
+- live-статусы серверов и их форматирование;
+- извлечение natives;
+- Java runtime и API-загрузка JRE;
+- настройки/профиль и сессия;
+- прогресс и системные метаданные;
+- `UserDto.realName`;
+- краш-репорты и `servers.dat`;
+- first-launch;
+- auth/Telegram-ссылки.
 
 ---
 
 ## Сборка и релиз
 
-### Локально
+### Локальные установщики (Debug и Release)
+
+```powershell
+# оба установщика
+.\build-installers.ps1
+
+# только один
+.\build-installers.ps1 -Target Debug
+.\build-installers.ps1 -Target Release -ReleaseVersion 1.2.0
+```
+
+| Сборка | API | Pack ID | Версия по умолчанию | Установщик |
+|---|---|---|---|---|
+| Debug | `https://staging.undermine.click/` | `UnderMineDebug` | `1.0.0-debug.1` | `artifacts/debug/releases/UnderMineDebug-win-Setup.exe` |
+| Release | `https://api.undermine.click/` | `UnderMine` | `1.0.0` | `artifacts/release/releases/UnderMine-win-Setup.exe` |
+
+Скрипт:
+
+- делает self-contained `win-x64` publish;
+- копирует `.env.debug` / `.env.release` в publish-каталог как `.env`;
+- упаковывает Velopack и печатает путь к `*Setup.exe`;
+- ставит `vpk` глобально, если его нет.
+
+Разные pack ID позволяют устанавливать debug и release рядом.
+
+### Ручная сборка
 
 ```bash
 dotnet publish UnderMineLauncher/UnderMineLauncher.csproj \
   -c Release -r win-x64 --self-contained true -o publish
+
+# обязательный .env рядом с exe
+Copy-Item .env.release publish\.env
 
 dotnet tool install --global vpk
 vpk pack \
@@ -614,14 +883,28 @@ vpk pack \
   --outputDir Releases
 ```
 
-### CI/CD
+### Теги и GitHub Actions
+
+| Тег | Конфигурация | API | GitHub Release |
+|---|---|---|---|
+| `v1.2.0` | Release | `https://api.undermine.click/` | обычный релиз |
+| `v1.2.0-debug.1` | Debug | `https://staging.undermine.click/` | Pre-release |
+| `v1.2.0-beta.1` | Debug | `https://staging.undermine.click/` | Pre-release |
+| `v1.2.0-dev.1` | Debug | `https://staging.undermine.click/` | Pre-release |
 
 - `.github/workflows/ci.yml` — restore/build/test на `windows-latest` для push в
   `main`/`master` и pull request.
-- `.github/workflows/build-release.yml` — по тегу `vX.Y.Z`:
-  - publish `win-x64`, self-contained;
-  - `vpk pack`;
-  - загрузка артефактов `Releases/**`.
+- `.github/workflows/release.yml` — по тегу `v*`:
+  - определяет Debug/Release по суффиксу `-debug` / `-dev` / `-beta`;
+  - копирует `.env.debug` или `.env.release` в `publish\.env`;
+  - собирает `win-x64`, portable zip и Velopack setup;
+  - публикует GitHub Release (для Debug — Pre-release).
+- `.github/workflows/ci-security.yml` — сборка Debug/Release, проверка уязвимых
+  NuGet-пакетов, Gitleaks и CodeQL (для публичных репозиториев).
+- `.github/dependabot.yml` — еженедельные обновления NuGet и GitHub Actions.
+- `scripts/setup-github.ps1` — tag ruleset `release-tags`, окружения `debug` /
+  `release`, read-only `GITHUB_TOKEN`, Dependabot alerts. Подробности:
+  [`docs/RELEASE.md`](docs/RELEASE.md).
 - Linux/macOS-упаковка пока не настроена.
 
 Версия в UI и логах берётся из GitInfo (`ThisAssembly.Git.BaseTag`).
@@ -632,12 +915,17 @@ vpk pack \
 
 | Симптом | Что проверить |
 |---|---|
+| `API base URL is not configured` | Нет `.env` рядом с `UnderMineLauncher.exe` или не задан `API__BaseUrl`; скопируйте `.env.debug` / `.env.release` |
 | `Login failed` / `401` | Логин/пароль, доступность API, `API__BaseUrl` |
 | `403 ACCOUNT_BANNED` | Причина и срок в тексте; обратиться к администрации |
 | `429` | Подождать; сработал rate limit API |
 | `503 MAINTENANCE` | API на техработах; повторить позже |
 | `Session expired` | Удалить `session.json` или войти заново |
 | Сервер не найден | `/servers` пуст/недоступен; проверить кэш `servers.json` |
+| Статус «Нет данных» | `/servers/status` недоступен, истёк JWT или API не отвечает; список при этом работает |
+| Статус «Онлайн», хотя сервер выключен | API пингует не тот адрес/порт; проверить SRV и `ip_address` в API |
+| Статус не обновляется | Обновление раз в 60 с; проверить `/servers/status` и логи API |
+| TPS не отображается | Лаунчер TPS не показывает; в API нужен `MetricsUrl` и доступный exporter |
 | `Java ... not found` | Указать Java в настройках или дать лаунчеру скачать JRE |
 | `Java archive checksum mismatch` | Повторить; проверить сеть/прокси |
 | Игра сразу закрылась | Открыть `CrashWindow`, `logs/latest.log`, `crash-reports` |
@@ -653,6 +941,12 @@ vpk pack \
 %AppData%\UnderMine\session.json
 %AppData%\UnderMine\servers.json
 <InstallationPath>\instances\<Server>\
+```
+
+Если `.exe` заблокирован запущенным лаунчером, для проверки сборки используйте:
+
+```bash
+dotnet build UnderMineLauncher.sln -p:UseAppHost=false
 ```
 
 ---
@@ -679,15 +973,23 @@ vpk pack \
   это требует отдельного механизма.
 - Логи и отчёты могут содержать пути и имена файлов; перед публикацией проверяйте
   их вручную.
+- Лаунчер показывает только онлайн/офлайн и число игроков; пинг, TPS, аптайм и
+  время последней проверки доступны в API/админке, но не в UI лаунчера.
+- Статусы обновляются раз в 60 секунд; офлайн-статус не блокирует запуск игры.
+- Для адреса без порта SRV резолвит Minecraft (а в актуальной версии API — и
+  монитор статусов); если нужен фиксированный порт, укажите `host:port` в админке API.
 
 ---
 
 ## Связанные документы
 
 - [UnderMine API](https://github.com/SKUFIKs/undermine-api) — backend, эндпоинты,
-  сборки, админ-панель.
+  сборки, статусы, админ-панель.
 - [`CLIENT_SYNC.md`](https://github.com/SKUFIKs/undermine-api/blob/master/CLIENT_SYNC.md) —
   подробно о манифесте и синхронизации.
 - [`BUILD_SERVICE.md`](https://github.com/SKUFIKs/undermine-api/blob/master/BUILD_SERVICE.md) —
   как API собирает клиенты.
+- [`UI_POLISH.md`](UI_POLISH.md) — дизайн-система и правила UI.
+- [`docs/RELEASE.md`](docs/RELEASE.md) — теги, GitHub Environments, tag protection,
+  CI/security-проверки и CODEOWNERS.
 - [`TASK.md`](TASK.md) — история задач и ревизий лаунчера.
