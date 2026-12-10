@@ -107,8 +107,12 @@ Workflow `.github/workflows/release.yml`:
 
 - собирает Debug и Release;
 - проверяет уязвимые NuGet-пакеты (`dotnet list package --vulnerable`);
-- запускает **Gitleaks** по полной истории;
-- запускает **CodeQL** для C# (только для публичных репозиториев).
+- запускает **Gitleaks** по полной истории.
+
+**CodeQL** работает через GitHub default setup
+(**Settings → Code security → Code scanning → Default**). Отдельный advanced
+CodeQL workflow не добавлен: GitHub не разрешает одновременно default setup и
+загрузку результатов из advanced-конфигурации.
 
 Gitleaks использует `.gitleaks.toml`; тестовый фейковый JWT в
 `ReportServiceTests.cs` добавлен в allowlist.

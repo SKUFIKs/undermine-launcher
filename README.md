@@ -900,7 +900,8 @@ vpk pack \
   - собирает `win-x64`, portable zip и Velopack setup;
   - публикует GitHub Release (для Debug — Pre-release).
 - `.github/workflows/ci-security.yml` — сборка Debug/Release, проверка уязвимых
-  NuGet-пакетов, Gitleaks и CodeQL (для публичных репозиториев).
+  NuGet-пакетов и Gitleaks. CodeQL работает через GitHub default setup
+  (**Settings → Code security → Code scanning → Default**).
 - `.github/dependabot.yml` — еженедельные обновления NuGet и GitHub Actions.
 - `scripts/setup-github.ps1` — tag ruleset `release-tags`, окружения `debug` /
   `release`, read-only `GITHUB_TOKEN`, Dependabot alerts. Подробности:
