@@ -371,13 +371,6 @@ public partial class MenuWindow : Window
             HeroRamValue.Text = "—";
             HeroStatusText.Text = "Нет данных";
             HeroPlayersText.Text = string.Empty;
-            HeroStatusValue.Text = "Нет данных";
-            HeroPlayersValue.Text = "—";
-            HeroPingValue.Text = "—";
-            HeroTpsValue.Text = "—";
-            HeroUptimeValue.Text = "—";
-            HeroLastCheckedValue.Text = "—";
-            HeroStatusErrorText.IsVisible = false;
             SetHeroStatusDots(online: false, offline: false, unknown: true);
             HeroDescriptionText.Text = "Выберите сервер из списка слева.";
             PlayButton.IsEnabled = false;
@@ -394,14 +387,6 @@ public partial class MenuWindow : Window
 
         HeroStatusText.Text = item.StatusText;
         HeroPlayersText.Text = item.IsOnline ? item.PlayersText : string.Empty;
-        HeroStatusValue.Text = item.StatusText;
-        HeroPlayersValue.Text = item.PlayersText;
-        HeroPingValue.Text = item.PingText;
-        HeroTpsValue.Text = item.TpsText;
-        HeroUptimeValue.Text = item.UptimeText;
-        HeroLastCheckedValue.Text = item.LastCheckedText;
-        HeroStatusErrorText.Text = item.ErrorText;
-        HeroStatusErrorText.IsVisible = item.HasError;
         SetHeroStatusDots(item.IsOnline, item.IsOffline, item.IsUnknown);
 
         HeroDescriptionText.Text = "Сборка UnderMine. Описание и новости появятся позже.";

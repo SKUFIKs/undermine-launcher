@@ -466,53 +466,6 @@
                                                         </StackPanel>
                                                     </Border>
 
-                                                    <TextBlock Text="Состояние сервера" Classes="TitleMedium" />
-                                                    <Border Classes="Card" Padding="16">
-                                                        <StackPanel Spacing="10">
-                                                            <Grid ColumnDefinitions="Auto,*">
-                                                                <TextBlock Text="Статус" Classes="LabelText" />
-                                                                <TextBlock x:Name="HeroStatusValue" Grid.Column="1"
-                                                                           Classes="BodyRegular"
-                                                                           HorizontalAlignment="Right" />
-                                                            </Grid>
-                                                            <Grid ColumnDefinitions="Auto,*">
-                                                                <TextBlock Text="Игроки" Classes="LabelText" />
-                                                                <TextBlock x:Name="HeroPlayersValue" Grid.Column="1"
-                                                                           Classes="BodyRegular"
-                                                                           HorizontalAlignment="Right" />
-                                                            </Grid>
-                                                            <Grid ColumnDefinitions="Auto,*">
-                                                                <TextBlock Text="Пинг" Classes="LabelText" />
-                                                                <TextBlock x:Name="HeroPingValue" Grid.Column="1"
-                                                                           Classes="BodyRegular"
-                                                                           HorizontalAlignment="Right" />
-                                                            </Grid>
-                                                            <Grid ColumnDefinitions="Auto,*">
-                                                                <TextBlock Text="TPS" Classes="LabelText" />
-                                                                <TextBlock x:Name="HeroTpsValue" Grid.Column="1"
-                                                                           Classes="BodyRegular"
-                                                                           HorizontalAlignment="Right" />
-                                                            </Grid>
-                                                            <Grid ColumnDefinitions="Auto,*">
-                                                                <TextBlock Text="Аптайм" Classes="LabelText" />
-                                                                <TextBlock x:Name="HeroUptimeValue" Grid.Column="1"
-                                                                           Classes="BodyRegular"
-                                                                           HorizontalAlignment="Right" />
-                                                            </Grid>
-                                                            <Grid ColumnDefinitions="Auto,*">
-                                                                <TextBlock Text="Проверено" Classes="LabelText" />
-                                                                <TextBlock x:Name="HeroLastCheckedValue" Grid.Column="1"
-                                                                           Classes="BodyRegular"
-                                                                           HorizontalAlignment="Right" />
-                                                            </Grid>
-                                                            <TextBlock x:Name="HeroStatusErrorText"
-                                                                       Classes="CaptionText"
-                                                                       Foreground="{DynamicResource DangerText}"
-                                                                       TextWrapping="Wrap"
-                                                                       IsVisible="False" />
-                                                        </StackPanel>
-                                                    </Border>
-
                                                     <TextBlock x:Name="HeroDescriptionText"
                                                                Classes="CaptionText"
                                                                TextWrapping="Wrap" />
