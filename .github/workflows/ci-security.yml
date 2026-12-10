@@ -12,7 +12,7 @@ permissions:
 jobs:
   build-and-analyze:
     name: Build, analyzers and vulnerable packages
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -50,7 +50,7 @@ jobs:
     # GitHub CodeQL is free for public repositories. The job is skipped for private
     # repositories without GitHub Code Security.
     if: ${{ !github.event.repository.private }}
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     permissions:
       actions: read
       contents: read
