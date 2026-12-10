@@ -993,3 +993,10 @@ dotnet build UnderMineLauncher.sln -p:UseAppHost=false
 - [`docs/RELEASE.md`](docs/RELEASE.md) — теги, GitHub Environments, tag protection,
   CI/security-проверки и CODEOWNERS.
 - [`TASK.md`](TASK.md) — история задач и ревизий лаунчера.
+
+---
+
+## Лицензия
+
+Проект распространяется под лицензией MIT. Текст лицензии — в файле
+[`LICENSE.txt`](LICENSE.txt).
