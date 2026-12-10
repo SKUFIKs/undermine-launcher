@@ -1,0 +1,9 @@
+title = "UnderMine Launcher gitleaks config"
+
+# The launcher tests contain a deliberately fake JWT fixture. It is not a real
+# credential and must not fail the secret scan.
+[allowlist]
+description = "Allow the fake JWT used by ReportServiceTests"
+paths = [
+  '''UnderMine\.Tests/ReportServiceTests\.cs''',
+]

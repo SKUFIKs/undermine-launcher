@@ -16,6 +16,8 @@ namespace UnderMine.Services
 
     public class SliderValues
     {
+        public double Min { get; set; }
+        public double Max { get; set; }
         public double Step { get; set; }
         // Список строковых значений для меток на слайдере
         public List<string> Labels { get; set; } = new();
@@ -62,22 +64,34 @@ namespace UnderMine.Services
         {
             var metadata = Scan();
             double totalMemoryMb = metadata.totalMemoryBytes / 1024.0 / 1024.0;
+            if (totalMemoryMb <= 0)
+                totalMemoryMb = 16384.0;
 
-            var min = 4096.0;
-            var max = Math.Min(totalMemoryMb, 16384.0); // Ограничение в 16ГБ
+            // Оставляем минимум 2048 MB под ОС и выравниваем максимум по 1024 MB.
+            var min = 2048.0;
+            var max = Math.Floor((totalMemoryMb - 2048.0) / 1024.0) * 1024.0;
 
-            // Если памяти в системе меньше 4ГБ, подстраиваем минимум
-            if (max < min) min = Math.Max(1024, max - 1024);
+            if (max < min)
+            {
+                min = 1024.0;
+                max = Math.Max(min, Math.Floor(totalMemoryMb / 1024.0) * 1024.0 - 1024.0);
+            }
 
-            int stepsCount = 5;
-            double step = Math.Round((max - min) / (stepsCount - 1), 0);
+            max = Math.Max(min, max);
 
-            var result = new SliderValues { Step = step };
+            const int stepsCount = 5;
+            var result = new SliderValues
+            {
+                Min = min,
+                Max = max,
+                Step = 512
+            };
 
             for (int i = 0; i < stepsCount; i++)
             {
-                double val = min + (step * i);
-                result.Labels.Add(val.ToString(CultureInfo.InvariantCulture));
+                double val = min + ((max - min) * i / (stepsCount - 1));
+                int gigabytes = (int)Math.Round(val / 1024.0);
+                result.Labels.Add($"{gigabytes} GB");
             }
 
             return await Task.FromResult(result);
@@ -89,10 +103,60 @@ namespace UnderMine.Services
 
         private string GetDeviceId()
         {
-            string rawData = $"{Environment.MachineName}-{Environment.ProcessorCount}-{RuntimeInformation.OSArchitecture}";
+            // Prefer a stable OS identifier, then fall back to a persisted random GUID. The raw
+            // value is hashed before it leaves the machine, so the API never sees the underlying
+            // hardware id.
+            string? raw = null;
+
+            try
+            {
+                if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                {
+                    using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Cryptography");
+                    raw = key?.GetValue("MachineGuid")?.ToString();
+                }
+                else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+                {
+                    var output = ExecuteCommand("ioreg", "-rd1 -c IOPlatformExpertDevice");
+                    var line = output?.Split('\n')
+                        .FirstOrDefault(l => l.Contains("IOPlatformUUID", StringComparison.OrdinalIgnoreCase));
+                    raw = line?.Split('=').LastOrDefault()?.Trim().Trim('"');
+                }
+                else
+                {
+                    const string machineIdPath = "/etc/machine-id";
+                    if (File.Exists(machineIdPath))
+                        raw = File.ReadAllText(machineIdPath).Trim();
+                }
+            }
+            catch
+            {
+                // Fall through to the persisted fallback.
+            }
+
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                try
+                {
+                    var fallbackPath = Path.Combine(_storagePath.Value, "device-id");
+                    if (File.Exists(fallbackPath))
+                        raw = File.ReadAllText(fallbackPath).Trim();
+
+                    if (string.IsNullOrWhiteSpace(raw))
+                    {
+                        raw = Guid.NewGuid().ToString("N");
+                        File.WriteAllText(fallbackPath, raw);
+                    }
+                }
+                catch
+                {
+                    raw = Environment.MachineName;
+                }
+            }
+
             using var sha256 = SHA256.Create();
-            byte[] hashBytes = sha256.ComputeHash(Encoding.UTF8.GetBytes(rawData));
-            return BitConverter.ToString(hashBytes).Replace("-", "").ToLowerInvariant();
+            byte[] hashBytes = sha256.ComputeHash(Encoding.UTF8.GetBytes(raw!));
+            return Convert.ToHexString(hashBytes).ToLowerInvariant();
         }
 
         private long GetTotalMemory()

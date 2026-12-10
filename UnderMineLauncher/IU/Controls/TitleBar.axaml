@@ -1,0 +1,22 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="UnderMine.IU.Controls.TitleBar"
+             Height="36">
+    <Grid>
+        <Border Background="Transparent" PointerPressed="TitleBar_PointerPressed" />
+        <StackPanel Orientation="Horizontal"
+                    Spacing="4"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Center"
+                    Margin="0,0,10,0">
+            <Button Classes="TitleBarButton"
+                    Content="—"
+                    ToolTip.Tip="Свернуть"
+                    Click="Minimize_OnClick" />
+            <Button Classes="TitleBarButton Close"
+                    Content="✕"
+                    ToolTip.Tip="Закрыть"
+                    Click="Close_OnClick" />
+        </StackPanel>
+    </Grid>
+</UserControl>

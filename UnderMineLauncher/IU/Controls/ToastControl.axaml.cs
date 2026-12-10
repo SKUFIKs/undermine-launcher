@@ -1,7 +1,7 @@
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Shapes; // Добавлено для Path
+using Avalonia.Controls.Shapes;
 using Avalonia.Media;
 using System;
 
@@ -11,7 +11,7 @@ public partial class ToastControl : UserControl
 {
     private bool _isToastShowing = false;
 
-    // Ссылки на элементы управления
+    // пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ
     private Border? _toastBorder;
     private TextBlock? _toastText;
     private Path? _toastIcon;
@@ -21,11 +21,11 @@ public partial class ToastControl : UserControl
 
     public ToastControl()
     {
-        // Если InitializeComponent все еще подчеркнут, попробуйте пересобрать проект (Build).
-        // В Avalonia он создается автоматически.
+        // пїЅпїЅпїЅпїЅ InitializeComponent пїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ, пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ (Build).
+        // пїЅ Avalonia пїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ.
         InitializeComponent();
 
-        // Находим элементы вручную, чтобы избежать ошибок контекста
+        // пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ, пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ
         _toastBorder = this.FindControl<Border>("ToastBorder");
         _toastText = this.FindControl<TextBlock>("ToastText");
         _toastIcon = this.FindControl<Path>("ToastIcon");
@@ -37,16 +37,10 @@ public partial class ToastControl : UserControl
 
         _toastText.Text = message;
 
-        if (isError)
-        {
-            _toastBorder.Background = SolidColorBrush.Parse("#D32F2F");
-            _toastIcon.Data = Geometry.Parse(_errorIconData);
-        }
-        else
-        {
-            _toastBorder.Background = SolidColorBrush.Parse("#4CAF50");
-            _toastIcon.Data = Geometry.Parse(_successIconData);
-        }
+        _toastBorder.Background = ResolveBrush(
+            isError ? "DangerPrimary" : "SuccessPrimary",
+            isError ? Color.Parse("#DC2626") : Color.Parse("#22C55E"));
+        _toastIcon.Data = Geometry.Parse(isError ? _errorIconData : _successIconData);
 
         if (_isToastShowing) return;
         _isToastShowing = true;
@@ -62,4 +56,7 @@ public partial class ToastControl : UserControl
         await Task.Delay(300);
         _isToastShowing = false;
     }
+
+    private static IBrush ResolveBrush(string key, Color fallback)
+        => Application.Current?.FindResource(key) as IBrush ?? new SolidColorBrush(fallback);
 }

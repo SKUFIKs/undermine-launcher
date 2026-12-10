@@ -59,7 +59,9 @@ namespace UnderMine.Core.Game
             int serverId,
             UserDto userInfo,
             LauncherOptions options,
-            CancellationToken ct)
+            CancellationToken ct,
+            string? serverNameHint = null,
+            string? serverAddress = null)
         {
             try
             {
@@ -68,18 +70,35 @@ namespace UnderMine.Core.Game
                 _logger.LogInformation("Starting install and launch for server {ServerId}", serverId);
                 await _reporter.ReportAsync("manifest", 0.1, "Fetching server config...");
 
-                // 1. Server config (gives the display name used for the instance folder).
-                var serverInfo = await _userClient.GetServerConfig(loginResult, ct, serverId)
-                    ?? throw new InvalidOperationException("Server config not received.");
-                var serverName = SanitizeFolderName(serverInfo.ServerName);
+                // 1. Server config (display name used for the instance folder). If the API is
+                // unreachable, fall back to the name passed by the UI / cached server list.
+                string serverName;
+                string serverDisplayName;
+                try
+                {
+                    var serverInfo = await _userClient.GetServerConfig(loginResult, ct, serverId)
+                        ?? throw new InvalidOperationException("Server config not received.");
 
-                // 2. Build manifest.
-                await _reporter.ReportAsync("manifest", 0.6, "Fetching build manifest...");
-                var manifest = await _userClient.GetBuildManifest(loginResult, ct, serverId)
-                    ?? throw new InvalidOperationException("Build manifest not received.");
-                await _reporter.ReportAsync("manifest", 1, $"Manifest: {manifest.DisplayName} ({manifest.Files.Count} files)");
+                    // The instance folder keeps the API's canonical name; the in-game entry uses
+                    // the name the player selected in the launcher (they match in practice).
+                    string? folderName = serverInfo.ServerName;
+                    serverName = SanitizeFolderName(folderName);
+                    string? displayName = string.IsNullOrWhiteSpace(serverNameHint) ? folderName : serverNameHint;
+                    serverDisplayName = string.IsNullOrWhiteSpace(displayName) ? "Server" : displayName!.Trim();
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    serverDisplayName = string.IsNullOrWhiteSpace(serverNameHint) ? "Server" : serverNameHint!.Trim();
+                    serverName = SanitizeFolderName(serverDisplayName);
+                    _logger.LogWarning(ex, "Server config unavailable; using instance name {ServerName}", serverName);
+                    _reporter.Log("Offline mode: using the cached instance.", "WARN");
+                }
 
-                // 3. Resolve the instance directory (spec: <root>/instances/<ServerName>).
+                // 2. Resolve the instance directory (spec: <root>/instances/<ServerName>).
                 var root = string.IsNullOrWhiteSpace(options.InstallationPath)
                     ? _systemService.GetStorageDirectory().Value
                     : options.InstallationPath!;
@@ -87,6 +106,31 @@ namespace UnderMine.Core.Game
                 Directory.CreateDirectory(instancePath);
                 _logger.LogInformation("Instance path: {InstancePath}", instancePath);
                 _reporter.Log($"Instance path: {instancePath}");
+
+                // 3. Build manifest: API first, cached manifest as an offline fallback.
+                await _reporter.ReportAsync("manifest", 0.6, "Fetching build manifest...");
+                BuildManifest? manifest;
+                try
+                {
+                    manifest = await _userClient.GetBuildManifest(loginResult, ct, serverId)
+                        ?? throw new InvalidOperationException("Build manifest not received.");
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    manifest = LoadCachedManifest(instancePath);
+                    if (manifest == null)
+                        throw new InvalidOperationException(
+                            "The server is unavailable and no cached manifest exists for this instance.", ex);
+
+                    _logger.LogWarning(ex, "Build manifest unavailable; using cached manifest");
+                    _reporter.Log("Offline mode: using the cached manifest.", "WARN");
+                }
+
+                await _reporter.ReportAsync("manifest", 1, $"Manifest: {manifest.DisplayName} ({manifest.Files.Count} files)");
 
                 // 4. Synchronize files.
                 var syncResult = await _syncService.SyncAsync(manifest, instancePath, ct);
@@ -103,7 +147,8 @@ namespace UnderMine.Core.Game
 
                 // 6. Resolve (or download) a suitable Java runtime.
                 await _reporter.ReportAsync("java", 0.05, "Locating Java runtime...");
-                var javaPath = await _javaRuntime.ResolveJavaAsync(options.JavaPath, root, manifest.JavaVersion, ct);
+                var javaPath = await _javaRuntime.ResolveJavaAsync(
+                    options.JavaPath, root, manifest.JavaVersion, loginResult.Token, ct);
                 if (string.IsNullOrEmpty(javaPath))
                     throw new InvalidOperationException($"Java {manifest.JavaVersion}+ could not be found or installed.");
                 await _reporter.ReportAsync("java", 1, $"Java ready: {javaPath}");
@@ -115,19 +160,39 @@ namespace UnderMine.Core.Game
                 if (firstLaunch && !FirstLaunchSettings.ForceFullscreen(instancePath))
                     _logger.LogWarning("Could not enable fullscreen in {InstancePath}", instancePath);
 
-                // 8. Build and launch the process.
+                // 8. Make sure the selected server is present in the in-game multiplayer list.
+                if (!string.IsNullOrWhiteSpace(serverAddress))
+                {
+                    if (GameServerList.EnsureServer(instancePath, serverDisplayName, serverAddress, _logger))
+                    {
+                        _logger.LogInformation("Ensured server {ServerName} ({Address}) in {FileName}",
+                            serverDisplayName, serverAddress, GameServerList.FileName);
+                    }
+                    else
+                    {
+                        _logger.LogWarning("Could not add server {ServerName} ({Address}) to {FileName}",
+                            serverDisplayName, serverAddress, GameServerList.FileName);
+                    }
+                }
+
+                // 9. Build and launch the process.
                 await _reporter.ReportAsync("launch", 0.5, "Launching Minecraft...");
+                var deviceId = _systemService.Scan().deviceId;
                 var startInfo = _processLauncher.BuildProcess(
                     manifest,
                     instancePath,
                     javaPath,
-                    userInfo.Username,
+                    // The game and the server auth expect the original-case real name,
+                    // not the lower-case login stored as Username.
+                    userInfo.PlayerName,
                     userInfo.Uuid.ToString(),
                     loginResult.Token,
                     options.MaxMemoryMb,
                     NativesExtractor.GetNativesDirectory(instancePath),
                     "UnderMineLauncher",
-                    options.LauncherVersion);
+                    options.LauncherVersion,
+                    apiBaseUrl: contextData.BaseUrl,
+                    deviceId: deviceId);
 
                 var process = _processLauncher.Launch(startInfo);
                 process.Exited += (_, _) => _logger.LogInformation("Game exited with code {Code}", TryGetExitCode(process));
@@ -189,6 +254,22 @@ namespace UnderMine.Core.Game
             catch
             {
                 // Caching is best-effort.
+            }
+        }
+
+        private static BuildManifest? LoadCachedManifest(string instancePath)
+        {
+            try
+            {
+                var path = Path.Combine(instancePath, "manifest.json");
+                if (!File.Exists(path))
+                    return null;
+
+                return JsonSerializer.Deserialize<BuildManifest>(File.ReadAllText(path));
+            }
+            catch
+            {
+                return null;
             }
         }
     }

@@ -84,6 +84,26 @@ namespace UnderMine.Tests
         }
 
         [Fact]
+        public void BuildProcess_PassesTokenToTheGameEnvironment()
+        {
+            var info = _launcher.BuildProcess(FabricManifest(), _gameDir, "java", "Steve", "uuid-1", "token-1");
+
+            Assert.True(info.Environment.TryGetValue("UNDERMINE_AUTH_TOKEN", out var token));
+            Assert.Equal("token-1", token);
+        }
+
+        [Fact]
+        public void BuildProcess_PassesApiUrlAndDeviceIdToTheGameEnvironment()
+        {
+            var info = _launcher.BuildProcess(
+                FabricManifest(), _gameDir, "java", "Steve", "uuid-1", "token-1",
+                apiBaseUrl: "https://api.example.com/", deviceId: "device-hash");
+
+            Assert.Equal("https://api.example.com", info.Environment["UNDERMINE_API_URL"]);
+            Assert.Equal("device-hash", info.Environment["UNDERMINE_DEVICE_ID"]);
+        }
+
+        [Fact]
         public void BuildProcess_ClasspathHasVersionJarAndLibrariesButNoNatives()
         {
             var info = _launcher.BuildProcess(FabricManifest(), _gameDir, "java", "Steve", "u", "t");

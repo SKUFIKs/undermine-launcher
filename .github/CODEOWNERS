@@ -1,0 +1,6 @@
+# Critical release and build infrastructure.
+/.github/            @SKUFIKs
+/scripts/            @SKUFIKs
+*.csproj             @SKUFIKs
+Directory.Build.*    @SKUFIKs
+build-installers.ps1 @SKUFIKs

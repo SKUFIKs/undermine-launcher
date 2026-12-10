@@ -12,6 +12,7 @@ obj/
 publish/
 publish-linux/
 Releases/
+artifacts/
 
 # Environment variables
 .env

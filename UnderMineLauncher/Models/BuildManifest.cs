@@ -37,6 +37,35 @@ public class BuildManifest
 
     [JsonPropertyName("files")]
     public List<ManifestFile> Files { get; set; } = new();
+
+    /// <summary>
+    /// Optional ZIP chunks containing many small files. Older manifests have no bundles,
+    /// in which case every file is downloaded from its individual URL.
+    /// </summary>
+    [JsonPropertyName("bundles")]
+    public List<ManifestBundle> Bundles { get; set; } = new();
+}
+
+/// <summary>One ZIP chunk of small files advertised by the API.</summary>
+public class ManifestBundle
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("url")]
+    public string Url { get; set; } = string.Empty;
+
+    [JsonPropertyName("sha256")]
+    public string Sha256 { get; set; } = string.Empty;
+
+    [JsonPropertyName("size")]
+    public long Size { get; set; }
+
+    [JsonPropertyName("uncompressedSize")]
+    public long UncompressedSize { get; set; }
+
+    [JsonPropertyName("fileCount")]
+    public int FileCount { get; set; }
 }
 
 /// <summary>
@@ -58,6 +87,14 @@ public class ManifestFile
 
     [JsonPropertyName("url")]
     public string Url { get; set; } = string.Empty;
+
+    /// <summary>Id of the ZIP chunk containing this file, when the API provides one.</summary>
+    [JsonPropertyName("bundleId")]
+    public string? BundleId { get; set; }
+
+    /// <summary>Entry name inside the ZIP chunk; normally equal to <see cref="Path"/>.</summary>
+    [JsonPropertyName("bundleEntry")]
+    public string? BundleEntry { get; set; }
 }
 
 /// <summary>

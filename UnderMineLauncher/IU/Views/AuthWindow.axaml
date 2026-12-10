@@ -13,219 +13,215 @@
         SystemDecorations="None"
         Background="Transparent"
         Title="UnderMine">
-    <Border CornerRadius="30" BorderThickness="0" PointerPressed="TitleBar_PointerPressed">
-		
+    <Border CornerRadius="30" BorderThickness="0">
         <Border.Background>
             <ImageBrush Source="avares://UnderMineLauncher/Assets/Images/background.jpg"
                         Stretch="UniformToFill" />
         </Border.Background>
 
+        <Grid RowDefinitions="36,*">
+            <controls:TitleBar Grid.Row="0" />
 
-		
-        <Panel>
-			<Grid Margin="0,0,10,0"  Height="20" Width="200" VerticalAlignment="Bottom" HorizontalAlignment="Right" >
-				<Label x:Name="Version" Classes="LiteLabel" Margin="0,0,0,0"  Height="40" Width="200" VerticalAlignment="Center" HorizontalAlignment="Left" FontSize ="12" HorizontalContentAlignment="Right" />
-			</Grid>
-			<Grid x:Name="LogPanel" Height="423" Width="423" Margin="0,0,0,0" IsVisible="True">
-                <Border CornerRadius="22" Background="#171717" BorderBrush="#2E2E2E" BorderThickness="1">
-                    <Panel>
-                        <Label Content="UnderMine" Classes="BigTitle" Margin="0,10,0,0" VerticalAlignment="Top"
-                               HorizontalAlignment="Center" />
-                        <Label Content="Авторизация" Classes="LiteTitle" Margin="0,60,0,0" VerticalAlignment="Top"
-                               HorizontalAlignment="Center" />
+            <Panel Grid.Row="1">
+                <Border Width="410"
+                        Padding="28"
+                        Background="{DynamicResource BgCardTranslucent}"
+                        BorderBrush="{DynamicResource BorderSubtle}"
+                        BorderThickness="1"
+                        CornerRadius="14"
+                        VerticalAlignment="Center"
+                        HorizontalAlignment="Center">
+                    <Grid>
+                        <!-- ==================== Вход ==================== -->
+                        <StackPanel x:Name="LogPanel" Spacing="16">
+                            <StackPanel Spacing="4" HorizontalAlignment="Center">
+                                <Label Content="UnderMine" Classes="TitleLarge" Padding="0"
+                                       HorizontalAlignment="Center" />
+                                <TextBlock Text="Вход в аккаунт" Classes="LabelText"
+                                           HorizontalAlignment="Center" />
+                            </StackPanel>
 
-                        <Grid HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,85,0,0" Width="386"
-                              Height="72">
-                            <Label Content="Введите логин" Classes="LiteLabel" Margin="5,0,0,0" VerticalAlignment="Top"
-                                   HorizontalAlignment="Left" />
-                            <TextBox Classes="custom-textbox" Margin="0,0,0,0" TextInput="LogBox_OnTextInput"
-                                     x:Name="LogBox" VerticalAlignment="Bottom"
-                                     Width="386" Height="45" HorizontalAlignment="Center">
-                            </TextBox>
-                        </Grid>
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="Логин" Classes="LabelText" />
+                                <TextBox x:Name="LogBox" Watermark="Введите логин" />
+                            </StackPanel>
 
-                        <Grid HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,155,0,0" Width="386"
-                              Height="72">
-                            <Label Content="Введите пароль" Classes="LiteLabel" Margin="5,0,0,0"
-                                   VerticalAlignment="Top" HorizontalAlignment="Left" />
-                            <TextBox Classes="custom-textbox" Margin="0,0,0,0" x:Name="PassBox"
-                                     VerticalAlignment="Bottom"
-                                     Width="386" Height="45" HorizontalAlignment="Center">
-                            </TextBox>
-                        </Grid>
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="Пароль" Classes="LabelText" />
+                                <TextBox x:Name="PassBox" PasswordChar="●" Watermark="Введите пароль">
+                                    <TextBox.InnerRightContent>
+                                        <ToggleButton x:Name="ShowPassToggle"
+                                                      Classes="RevealButton"
+                                                      Click="ShowPassToggle_OnClick">
+                                            <Path Data="{StaticResource IconEye}" />
+                                        </ToggleButton>
+                                    </TextBox.InnerRightContent>
+                                </TextBox>
+                            </StackPanel>
 
-                        <Grid HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,235,0,0" Width="386"
-                              Height="72">
-                            <Label Content="Запомнить меня" Classes="LiteLabel" Margin="35,0,0,0"
-                                   VerticalAlignment="Top" HorizontalAlignment="Left" />
-                            <CheckBox x:Name="SaveUserBox" Checked="SaveUserBox_OnChecked"
-                                      Unchecked="SaveUserBox_OnChecked" HorizontalAlignment="Left"
-                                      VerticalAlignment="Top" Margin="15,3,0,0">
-                            </CheckBox>
+                            <CheckBox x:Name="SaveUserBox"
+                                      Content="Запомнить меня"
+                                      Checked="SaveUserBox_OnChecked"
+                                      Unchecked="SaveUserBox_OnChecked" />
 
-                            <Label Content="Показать пароль" Classes="LiteLabel" Margin="35,30,0,0"
-                                   VerticalAlignment="Top" HorizontalAlignment="Left" />
-                            <CheckBox x:Name="ShowPassBox" Checked="ShowPassBox_OnChecked"
-                                      Unchecked="ShowPassBox_OnChecked" HorizontalAlignment="Left"
-                                      VerticalAlignment="Top" Margin="15,33,0,0">
-                            </CheckBox>
-                        </Grid>
-                        <Grid Margin="0,25,0,0">
-                            <Button x:Name="Registration" Content="Нет аккаунта? Зарегистрироваться"
-                                    Classes="LiteLabel" Margin="20,280,0,0" VerticalAlignment="Top"
-                                    HorizontalAlignment="Left" Click="Registration_OnClick" />
-                            <Button x:Name="AuthButton" Content="Авторизоваться" Margin="0,298,0,0"
-                                    VerticalAlignment="Center" HorizontalAlignment="Center" Classes="custom-Auth"
+                            <Button x:Name="AuthButton"
+                                    Content="Войти"
+                                    Classes="Primary"
+                                    HorizontalAlignment="Stretch"
                                     Click="AuthButton_OnClick" />
-                        </Grid>
-                    </Panel>
-                </Border>
-            </Grid>
-            <Grid x:Name="RegPanel" Height="423" Width="423" Margin="0,0,0,0" IsVisible="False">
-                <Border CornerRadius="22" Background="#171717" BorderBrush="#2E2E2E" BorderThickness="1">
-                    <Panel>
-                        <Label Content="UnderMine" Classes="BigTitle" Margin="0,10,0,0" VerticalAlignment="Top"
-                               HorizontalAlignment="Center" />
-                        <Label Content="Регистрация" Classes="LiteTitle" Margin="0,60,0,0" VerticalAlignment="Top"
-                               HorizontalAlignment="Center" />
 
-                        <Grid HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,85,0,0" Width="386"
-                              Height="72">
-                            <Label Content="Введите логин" Classes="LiteLabel" Margin="5,0,0,0" VerticalAlignment="Top"
-                                   HorizontalAlignment="Left" />
-                            <TextBox Classes="custom-textbox" Margin="0,0,0,0" TextInput="LogBox_OnTextInput"
-                                     x:Name="RegLogBox" VerticalAlignment="Bottom"
-                                     Width="386" Height="45" HorizontalAlignment="Center">
-                            </TextBox>
-                        </Grid>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="4">
+                                <TextBlock Text="Нет аккаунта?"
+                                           Classes="BodyRegular"
+                                           Foreground="{DynamicResource TextSecondary}"
+                                           VerticalAlignment="Center" />
+                                <Button x:Name="Registration"
+                                        Content="Зарегистрироваться"
+                                        Classes="Link"
+                                        Click="Registration_OnClick" />
+                            </StackPanel>
+                        </StackPanel>
 
-                        <Grid HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,155,0,0" Width="386"
-                              Height="72">
-                            <Label Content="Введите пароль" Classes="LiteLabel" Margin="5,0,0,0"
-                                   VerticalAlignment="Top" HorizontalAlignment="Left" />
-                            <TextBox Classes="custom-textbox" Margin="0,0,0,0" x:Name="RegPassBox"
-                                     VerticalAlignment="Bottom"
-                                     Width="386" Height="45" HorizontalAlignment="Center">
-                            </TextBox>
-                        </Grid>
+                        <!-- ==================== Регистрация ==================== -->
+                        <StackPanel x:Name="RegPanel" Spacing="16" IsVisible="False">
+                            <StackPanel Spacing="4" HorizontalAlignment="Center">
+                                <Label Content="UnderMine" Classes="TitleLarge" Padding="0"
+                                       HorizontalAlignment="Center" />
+                                <TextBlock Text="Регистрация" Classes="LabelText"
+                                           HorizontalAlignment="Center" />
+                            </StackPanel>
 
-                        <Grid HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,225,0,0" Width="386"
-                              Height="72">
-                            <Label Content="Подтвердите пароль" Classes="LiteLabel" Margin="5,0,0,0"
-                                   VerticalAlignment="Top" HorizontalAlignment="Left" />
-                            <TextBox Classes="custom-textbox" Margin="0,0,0,0" x:Name="ConfPassBox"
-                                     VerticalAlignment="Bottom"
-                                     Width="386" Height="45" HorizontalAlignment="Center">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="Логин" Classes="LabelText" />
+                                <TextBox x:Name="RegLogBox" Watermark="3–16 символов, латиница и цифры" />
+                            </StackPanel>
 
-                            </TextBox>
-                        </Grid>
-                        <Button x:Name="LoginButton"
-                                Content="Есть аккаунт? Авторизоваться"
-                                Classes="LiteLabel"
-                                Margin="20,305,0,0"
-                                VerticalAlignment="Top"
-                                HorizontalAlignment="Left"
-                                Click="LoginButton_OnClick" />
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="Пароль" Classes="LabelText" />
+                                <TextBox x:Name="RegPassBox" PasswordChar="●" Watermark="Не менее 8 символов">
+                                    <TextBox.InnerRightContent>
+                                        <ToggleButton x:Name="ShowRegPassToggle"
+                                                      Classes="RevealButton"
+                                                      Click="ShowRegPassToggle_OnClick">
+                                            <Path Data="{StaticResource IconEye}" />
+                                        </ToggleButton>
+                                    </TextBox.InnerRightContent>
+                                </TextBox>
+                            </StackPanel>
 
-                        <Button x:Name="RegButton"
-                                Content="Зарегистрироваться"
-                                Classes="custom-Auth"
-                                Margin="0,327,0,0"
-                                HorizontalAlignment="Center"
-                                VerticalAlignment="Center"
-                                Click="RegButton_OnClick" />
-                    </Panel>
-                </Border>
-            </Grid>
-            
-            <Grid x:Name="CheckUpdatePanel" Height="442" Width="423" IsVisible="False">
-                <Panel>
-                    <Border CornerRadius="22" Background="#171717" BorderBrush="#2E2E2E" BorderThickness="1" />
-                </Panel>
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="Подтвердите пароль" Classes="LabelText" />
+                                <TextBox x:Name="ConfPassBox" PasswordChar="●" Watermark="Повторите пароль">
+                                    <TextBox.InnerRightContent>
+                                        <ToggleButton x:Name="ShowConfPassToggle"
+                                                      Classes="RevealButton"
+                                                      Click="ShowConfPassToggle_OnClick">
+                                            <Path Data="{StaticResource IconEye}" />
+                                        </ToggleButton>
+                                    </TextBox.InnerRightContent>
+                                </TextBox>
+                            </StackPanel>
 
-                <Panel VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,85,0,0" Height="117" Width="117">
-                    <Border>
-                        <Border.Background>
-                            <ImageBrush Source="avares://UnderMineLauncher/Assets/Images/SuccessIcon.jpg" Stretch="Fill" />
-                        </Border.Background>
-                    </Border>
-                </Panel>
+                            <Button x:Name="RegButton"
+                                    Content="Зарегистрироваться"
+                                    Classes="Primary"
+                                    HorizontalAlignment="Stretch"
+                                    Click="RegButton_OnClick" />
 
-                <Panel>
-                    <Label Content="UnderMine" Classes="BigTitle" Margin="0,10,0,0"
-                           VerticalAlignment="Top" HorizontalAlignment="Center" />
-                    <Label Content="Доступно новое обновление" FontSize="16" Classes="LiteTitle" Margin="0,60,0,0"
-                           VerticalAlignment="Top" HorizontalAlignment="Center" />
-                </Panel>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="4">
+                                <TextBlock Text="Уже есть аккаунт?"
+                                           Classes="BodyRegular"
+                                           Foreground="{DynamicResource TextSecondary}"
+                                           VerticalAlignment="Center" />
+                                <Button x:Name="LoginButton"
+                                        Content="Войти"
+                                        Classes="Link"
+                                        Click="LoginButton_OnClick" />
+                            </StackPanel>
+                        </StackPanel>
 
-                <Panel>
-                    <Grid HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,200,80,0" Width="300"
-                          Height="72">
-                        <Label Content="Текущая версия:" Classes="LiteLabel" Margin="5,0,0,0"
-                               VerticalAlignment="Top" HorizontalAlignment="Left" />
-                        <Label x:Name="CurrentVersionText" Content="1.1.1.1" Classes="LiteLabel" Margin="120,0,0,0"
-                               VerticalAlignment="Top" HorizontalAlignment="Left" />
-                        <Label Content="Новая версия:" Classes="LiteLabel" Margin="5,30,0,0"
-                               VerticalAlignment="Top" HorizontalAlignment="Left" />
-                        <Label x:Name="NewVersionText" Content="1.1.1.1" Classes="LiteLabel" Margin="120,30,0,0"
-                               VerticalAlignment="Top" HorizontalAlignment="Left" />
+                        <!-- ==================== Подтверждение Telegram ==================== -->
+                        <StackPanel x:Name="VerifyPanel" Spacing="14" IsVisible="False">
+                            <StackPanel Spacing="4" HorizontalAlignment="Center">
+                                <Label Content="UnderMine" Classes="TitleLarge" Padding="0"
+                                       HorizontalAlignment="Center" />
+                                <TextBlock Text="Подтверждение" Classes="LabelText"
+                                           HorizontalAlignment="Center" />
+                            </StackPanel>
+
+                            <TextBlock x:Name="VerifyHint"
+                                       Classes="CaptionText"
+                                       Foreground="{DynamicResource TextSecondary}"
+                                       TextWrapping="Wrap"
+                                       TextAlignment="Center"
+                                       Text="Откройте Telegram или скопируйте команду для бота. Бот пришлёт 6-значный код." />
+
+                            <Grid ColumnDefinitions="*,10,Auto"
+                                  HorizontalAlignment="Stretch">
+                                <Button x:Name="OpenTelegramButton"
+                                        Grid.Column="0"
+                                        Content="Открыть Telegram"
+                                        Classes="Secondary"
+                                        Padding="12,0"
+                                        HorizontalAlignment="Stretch"
+                                        ToolTip.Tip="Откроется приложение Telegram, затем ссылка в браузере"
+                                        Click="OpenTelegramButton_OnClick" />
+                                <Button x:Name="CopyCommandButton"
+                                        Grid.Column="2"
+                                        Content="Скопировать"
+                                        Classes="Ghost"
+                                        Padding="12,0"
+                                        HorizontalAlignment="Stretch"
+                                        ToolTip.Tip="Скопировать команду /start link_… для отправки боту вручную"
+                                        Click="CopyCommandButton_OnClick" />
+                            </Grid>
+
+                            <TextBlock x:Name="BotLinkLabel"
+                                       Classes="CaptionText"
+                                       TextAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" />
+
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="Код из Telegram" Classes="LabelText" />
+                                <TextBox x:Name="CodeBox"
+                                         MaxLength="6"
+                                         TextAlignment="Center"
+                                         FontSize="18"
+                                         Watermark="000000"
+                                         KeyDown="CodeBox_OnKeyDown"
+                                         TextInput="CodeBox_OnTextInput" />
+                            </StackPanel>
+
+                            <Button x:Name="ConfirmCodeButton"
+                                    Content="Подтвердить"
+                                    Classes="Primary"
+                                    HorizontalAlignment="Stretch"
+                                    Click="ConfirmCodeButton_OnClick" />
+
+                            <Grid ColumnDefinitions="*,Auto">
+                                <Button x:Name="ResendButton"
+                                        Content="Отправить ссылку заново"
+                                        Classes="Link"
+                                        Click="ResendButton_OnClick" />
+                                <Button x:Name="BackToLoginButton"
+                                        Grid.Column="1"
+                                        Content="Назад ко входу"
+                                        Classes="Link"
+                                        Click="BackToLoginButton_OnClick" />
+                            </Grid>
+                        </StackPanel>
                     </Grid>
-
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Bottom"
-                                Margin="0,0,0,30" Spacing="10">
-						<Button x:Name="UpdateButton" 
-                                Content="Обновить"
-                                Classes="custom-Auth"
-                                Padding="15,5" />
-                    </StackPanel>
-
-                    <TextBlock x:Name="UpdateStatusText" TextWrapping="Wrap" HorizontalAlignment="Center"
-                               VerticalAlignment="Bottom" Margin="0,0,0,70" Text="Подготовка к обновлению..."
-                               Foreground="LightGray" />
-                </Panel>
-            </Grid>
-
-            <Panel x:Name="AgreementPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Width="1058"
-                   Height="605" IsVisible="False">
-                <Border VerticalAlignment="Center" HorizontalAlignment="Center" Width="1058" Height="605"
-                        Margin="0,0,0,0"
-                        Background="#222222" CornerRadius="15">
-                    <Panel>
-                        <Label Content="UnderMine" Classes="BigTitle" Margin="0,10,0,0" VerticalAlignment="Top"
-                               HorizontalAlignment="Center" />
-                        <Label Content="Пользовательское соглашение" FontSize="16" Classes="LiteTitle"
-                               Margin="0,70,0,0"
-                               VerticalAlignment="Top" HorizontalAlignment="Center" />
-                        <Border VerticalAlignment="Center" HorizontalAlignment="Center" Width="975" Height="385"
-                                Margin="0,0,0,15"
-                                Background="#3B3B3B" CornerRadius="10">
-                        </Border>
-                        <Label Content="Я прочитал и соглашаюсь с пользовательским соглашением" Classes="LiteLabel"
-                               Margin="85,0,0,78"
-                               VerticalAlignment="Bottom" HorizontalAlignment="Left" />
-                        <CheckBox HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="60,0,0,80"
-                                  x:Name="AgreementCheckBox">
-                        </CheckBox>
-                        <Panel Height="45" Width="338" Margin="40,0,0,30" VerticalAlignment="Bottom"
-                               HorizontalAlignment="Left">
-                            <RadioButton HorizontalAlignment="Left" x:Name="AcceptButton" Click="AcceptButton_OnClick"
-                                         HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                                         Height="45"
-                                         Width="158" GroupName="Group" Classes="menu-btn" IsChecked="True">
-                                <TextBlock Text="Продолжить" />
-                            </RadioButton>
-                            <RadioButton HorizontalAlignment="Right" x:Name="RefusalButton"
-                                         Click="RefusalButton_OnClick"
-                                         HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                                         Height="45"
-                                         Width="158" GroupName="Group" Classes="menu-btn">
-                                <TextBlock Text="Выход" />
-                            </RadioButton>
-                        </Panel>
-                    </Panel>
                 </Border>
+
+                <Label x:Name="Version"
+                       Classes="CaptionText"
+                       Padding="0"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Bottom"
+                       Margin="0,0,0,12" />
+
+                <controls:ToastControl x:Name="MainToast" ZIndex="100" />
             </Panel>
-            <controls:ToastControl x:Name="MainToast" ZIndex="100" />
-    </Panel>
+        </Grid>
     </Border>
 </Window>

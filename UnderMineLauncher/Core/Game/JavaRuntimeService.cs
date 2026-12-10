@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Formats.Tar;
@@ -6,31 +7,45 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using UnderMine.Models;
 using UnderMine.Services;
 
 namespace UnderMine.Core.Game
 {
     /// <summary>
-    /// Locates a Java runtime able to run a build, downloading a Temurin (Adoptium) JRE when the
-    /// machine does not have a suitable one. Resolution order:
-    /// user-configured path -> bundled instance runtime -> system Java -> downloaded JRE.
+    /// Locates a Java runtime able to run a build. Resolution order:
+    /// user-configured path -> bundled instance runtime -> system Java -> API download.
+    /// The API serves a cached Temurin JRE archive; the launcher verifies its SHA-256 before
+    /// extracting it.
     /// </summary>
     public class JavaRuntimeService
     {
-        // Downloads (JRE archives) can be tens of megabytes; a fixed 30s timeout would abort
-        // them, so this service owns a client without a request timeout (cancellation instead).
-        private static readonly HttpClient DownloadClient = new() { Timeout = Timeout.InfiniteTimeSpan };
+        // Archive downloads are tens of megabytes; the default HttpClient timeout would abort
+        // them. Cancellation is controlled by the caller instead.
+        private static readonly HttpClient ApiClient = CreateApiClient();
+        private static readonly ConcurrentDictionary<string, int> VersionCache =
+            new(StringComparer.OrdinalIgnoreCase);
+        private static readonly object SystemJavaCacheLock = new();
+        private static IReadOnlyList<string>? _systemJavaCache;
 
         private readonly ProgressService _reporter;
+        private readonly ContextData _contextData;
         private readonly ILogger<JavaRuntimeService> _logger;
 
-        public JavaRuntimeService(ProgressService reporter, ILogger<JavaRuntimeService> logger)
+        public JavaRuntimeService(
+            ProgressService reporter,
+            ContextData contextData,
+            ILogger<JavaRuntimeService> logger)
         {
             _reporter = reporter;
+            _contextData = contextData;
             _logger = logger;
         }
 
@@ -42,6 +57,7 @@ namespace UnderMine.Core.Game
             string? preferredPath,
             string launcherRoot,
             int requiredMajor,
+            string? authToken,
             CancellationToken ct)
         {
             // 1. User-configured executable.
@@ -74,14 +90,23 @@ namespace UnderMine.Core.Game
                 return systemJava;
             }
 
-            // 4. Download Temurin.
-            _reporter.Log($"[Java] No Java {requiredMajor}+ found, downloading Temurin JRE {requiredMajor}...");
-            return await DownloadTemurinAsync(launcherRoot, requiredMajor, ct);
+            // 4. Download from our API (it caches the Temurin archive server-side).
+            if (string.IsNullOrWhiteSpace(authToken))
+            {
+                _reporter.Log("[Java] No session token available; cannot download Java from the API.", "ERROR");
+                return null;
+            }
+
+            _reporter.Log($"[Java] No Java {requiredMajor}+ found, downloading JRE {requiredMajor} from the API...");
+            return await DownloadFromApiAsync(launcherRoot, requiredMajor, authToken, ct);
         }
 
         /// <summary>Reads the major version of a java executable ("21", "8", ...). 0 when unknown.</summary>
         public static int GetMajorVersion(string javaExe)
         {
+            if (VersionCache.TryGetValue(javaExe, out var cached))
+                return cached;
+
             try
             {
                 var psi = new ProcessStartInfo
@@ -97,11 +122,25 @@ namespace UnderMine.Core.Game
                 using var process = Process.Start(psi);
                 if (process == null) return 0;
 
-                // `java -version` prints to stderr on all JDKs.
-                var output = process.StandardError.ReadToEnd() + process.StandardOutput.ReadToEnd();
-                process.WaitForExit(5000);
+                // Start reading both streams before waiting; otherwise a full pipe can deadlock
+                // the process and the timeout below would never be reached.
+                var stdout = process.StandardOutput.ReadToEndAsync();
+                var stderr = process.StandardError.ReadToEndAsync();
 
-                return ParseMajorVersion(output);
+                if (!process.WaitForExit(5000))
+                {
+                    try { process.Kill(entireProcessTree: true); } catch { }
+                    return 0;
+                }
+
+                // `java -version` prints to stderr on all JDKs.
+                var output = stderr.GetAwaiter().GetResult() + stdout.GetAwaiter().GetResult();
+                var version = ParseMajorVersion(output);
+
+                if (version > 0)
+                    VersionCache[javaExe] = version;
+
+                return version;
             }
             catch
             {
@@ -178,6 +217,12 @@ namespace UnderMine.Core.Game
 
         private static IEnumerable<string> FindSystemJava()
         {
+            lock (SystemJavaCacheLock)
+            {
+                if (_systemJavaCache != null)
+                    return _systemJavaCache;
+            }
+
             var candidates = new List<string>();
 
             var javaHome = Environment.GetEnvironmentVariable("JAVA_HOME");
@@ -223,7 +268,17 @@ namespace UnderMine.Core.Game
                     candidates.Add(Path.Combine(jvm, "bin", "java"));
             }
 
-            return candidates.Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase);
+            var resolved = candidates
+                .Where(File.Exists)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            lock (SystemJavaCacheLock)
+            {
+                _systemJavaCache = resolved;
+            }
+
+            return resolved;
         }
 
         private static IEnumerable<string> SafeDirectories(string root)
@@ -240,7 +295,11 @@ namespace UnderMine.Core.Game
             }
         }
 
-        private async Task<string?> DownloadTemurinAsync(string launcherRoot, int major, CancellationToken ct)
+        private async Task<string?> DownloadFromApiAsync(
+            string launcherRoot,
+            int major,
+            string authToken,
+            CancellationToken ct)
         {
             var runtimeRoot = Path.Combine(launcherRoot, "runtime");
             Directory.CreateDirectory(runtimeRoot);
@@ -255,29 +314,50 @@ namespace UnderMine.Core.Game
                     return existing;
             }
 
-            var (os, arch) = GetAdoptiumPlatform();
-            var url = $"https://api.adoptium.net/v3/binary/latest/{major}/ga/{os}/{arch}/jre/hotspot/normal/eclipse";
-
-            var isZip = OperatingSystem.IsWindows();
-            var archivePath = Path.Combine(runtimeRoot, $"jre-{major}{(isZip ? ".zip" : ".tar.gz")}");
+            var (os, arch) = GetApiPlatform();
+            var archivePath = Path.Combine(
+                runtimeRoot, $"jre-{major}-{Guid.NewGuid():N}.archive");
 
             try
             {
-                await DownloadFileAsync(url, archivePath, ct);
+                // The first request may make the API download and verify a ~50 MB archive.
+                await _reporter.ReportAsync("java", 0.05, "Preparing Java runtime on the server...");
+                var descriptor = await GetRuntimeDescriptorAsync(major, os, arch, authToken, ct);
+
+                _reporter.Log(
+                    $"[Java] Downloading {descriptor.FileName} ({FormatMb(descriptor.SizeBytes)}) from the API...");
+
+                await DownloadArchiveAsync(descriptor, authToken, archivePath, ct);
+
+                await _reporter.ReportAsync("java", 0.9, "Verifying Java archive...");
+                var actualSize = new FileInfo(archivePath).Length;
+                if (descriptor.SizeBytes > 0 && actualSize != descriptor.SizeBytes)
+                {
+                    throw new InvalidOperationException(
+                        $"Java archive size mismatch: expected {descriptor.SizeBytes}, got {actualSize}.");
+                }
+
+                var actualHash = await ComputeSha256Async(archivePath, ct);
+                if (!string.Equals(actualHash, descriptor.Sha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException("Java archive checksum mismatch.");
+                }
+
+                await _reporter.ReportAsync("java", 0.95, "Extracting Java runtime...");
 
                 var tempDir = Path.Combine(runtimeRoot, $"jre-{major}-extract");
                 if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
                 Directory.CreateDirectory(tempDir);
 
-                if (isZip)
-                {
-                    ZipFile.ExtractToDirectory(archivePath, tempDir, overwriteFiles: true);
-                }
-                else
+                if (descriptor.FileName.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase))
                 {
                     await using var file = File.OpenRead(archivePath);
                     await using var gzip = new GZipStream(file, CompressionMode.Decompress);
                     TarFile.ExtractToDirectory(gzip, tempDir, overwriteFiles: true);
+                }
+                else
+                {
+                    ZipFile.ExtractToDirectory(archivePath, tempDir, overwriteFiles: true);
                 }
 
                 // Temurin archives wrap everything in a single top-level directory.
@@ -289,9 +369,10 @@ namespace UnderMine.Core.Game
                 Directory.Delete(tempDir, true);
 
                 var javaExe = EnumerateJavaExecutables(targetDir).FirstOrDefault();
-                if (javaExe == null) throw new InvalidOperationException("Java executable not found in downloaded JRE");
+                if (javaExe == null)
+                    throw new InvalidOperationException("Java executable not found in downloaded JRE");
 
-                _reporter.Log($"[Java] Temurin JRE {major} installed: {javaExe}");
+                _reporter.Log($"[Java] JRE {major} installed: {javaExe}");
                 return javaExe;
             }
             catch (OperationCanceledException)
@@ -300,7 +381,7 @@ namespace UnderMine.Core.Game
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to download/install Temurin JRE {Major}", major);
+                _logger.LogError(ex, "Failed to download/install Java {Major} from the API", major);
                 _reporter.Log($"[Java] Failed to install Java {major}: {ex.Message}", "ERROR");
                 return null;
             }
@@ -310,40 +391,153 @@ namespace UnderMine.Core.Game
             }
         }
 
-        private async Task DownloadFileAsync(string url, string path, CancellationToken ct)
+        private async Task<JavaRuntimeDescriptor> GetRuntimeDescriptorAsync(
+            int major,
+            string os,
+            string arch,
+            string authToken,
+            CancellationToken ct)
         {
-            using var response = await DownloadClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
-            response.EnsureSuccessStatusCode();
+            var baseUrl = _contextData.BaseUrl?.TrimEnd('/')
+                          ?? throw new InvalidOperationException("API base URL is not configured.");
 
-            var total = response.Content.Headers.ContentLength;
+            var endpoint = _contextData.JavaRuntimeEndpoint;
+            if (!endpoint.StartsWith('/'))
+                endpoint = "/" + endpoint;
+
+            var url = $"{baseUrl}{endpoint}/{major}" +
+                      $"?os={Uri.EscapeDataString(os)}&arch={Uri.EscapeDataString(arch)}";
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", authToken);
+
+            using var response = await ApiClient.SendAsync(request, ct);
+            if (!response.IsSuccessStatusCode)
+                throw await CreateApiErrorAsync(response, ct);
+
+            var descriptor = await response.Content.ReadFromJsonAsync<JavaRuntimeDescriptor>(cancellationToken: ct);
+            if (descriptor == null ||
+                descriptor.Major != major ||
+                !string.Equals(descriptor.Os, os, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(descriptor.Arch, arch, StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrWhiteSpace(descriptor.FileName) ||
+                string.IsNullOrWhiteSpace(descriptor.DownloadUrl))
+            {
+                throw new InvalidOperationException("The API returned an invalid Java runtime descriptor.");
+            }
+
+            return descriptor;
+        }
+
+        private async Task DownloadArchiveAsync(
+            JavaRuntimeDescriptor descriptor,
+            string authToken,
+            string path,
+            CancellationToken ct)
+        {
+            var url = ResolveDownloadUrl(descriptor.DownloadUrl);
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", authToken);
+
+            using var response = await ApiClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!response.IsSuccessStatusCode)
+                throw await CreateApiErrorAsync(response, ct);
+
+            var total = response.Content.Headers.ContentLength ?? descriptor.SizeBytes;
             await using var source = await response.Content.ReadAsStreamAsync(ct);
             await using var target = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
 
             var buffer = new byte[81920];
-            long read0 = 0;
+            long readTotal = 0;
             int read;
+
             while ((read = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), ct)) > 0)
             {
                 await target.WriteAsync(buffer.AsMemory(0, read), ct);
-                read0 += read;
+                readTotal += read;
 
-                if (total is > 0)
-                    await _reporter.ReportAsync("java", Math.Clamp((double)read0 / total.Value, 0, 0.9),
-                        $"Downloading Java {FormatMb(read0)}/{FormatMb(total.Value)}");
+                if (total > 0)
+                {
+                    await _reporter.ReportAsync(
+                        "java",
+                        Math.Clamp((double)readTotal / total * 0.85, 0, 0.85),
+                        $"Downloading Java {FormatMb(readTotal)}/{FormatMb(total)}");
+                }
             }
+        }
+
+        private static async Task<string> ComputeSha256Async(string path, CancellationToken ct)
+        {
+            await using var stream = File.OpenRead(path);
+            var hash = await SHA256.HashDataAsync(stream, ct);
+            return Convert.ToHexString(hash).ToLowerInvariant();
+        }
+
+        private string ResolveDownloadUrl(string downloadUrl)
+        {
+            if (Uri.TryCreate(downloadUrl, UriKind.Absolute, out var absolute))
+            {
+                if (absolute.Scheme != Uri.UriSchemeHttp && absolute.Scheme != Uri.UriSchemeHttps)
+                    throw new InvalidOperationException("The Java download URL must use HTTP(S).");
+
+                // Never forward the bearer token to a host other than the configured API.
+                if (!Uri.TryCreate(_contextData.BaseUrl, UriKind.Absolute, out var apiUri) ||
+                    !string.Equals(absolute.Scheme, apiUri.Scheme, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(absolute.Host, apiUri.Host, StringComparison.OrdinalIgnoreCase) ||
+                    absolute.Port != apiUri.Port)
+                {
+                    throw new InvalidOperationException(
+                        "The Java download URL points outside the configured API.");
+                }
+
+                return absolute.ToString();
+            }
+
+            var baseUrl = _contextData.BaseUrl?.TrimEnd('/')
+                          ?? throw new InvalidOperationException("API base URL is not configured.");
+
+            return baseUrl + (downloadUrl.StartsWith('/') ? downloadUrl : "/" + downloadUrl);
+        }
+
+        private static async Task<HttpRequestException> CreateApiErrorAsync(
+            HttpResponseMessage response,
+            CancellationToken ct)
+        {
+            var body = await response.Content.ReadAsStringAsync(ct);
+            if (body.Length > 1000)
+                body = body[..1000];
+
+            return new HttpRequestException(
+                $"Java API returned HTTP {(int)response.StatusCode}: {body}",
+                null,
+                response.StatusCode);
         }
 
         private static string FormatMb(long bytes) => $"{bytes / 1048576.0:0.0} MB";
 
-        private static (string Os, string Arch) GetAdoptiumPlatform()
+        private static HttpClient CreateApiClient()
         {
-            var os = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "windows"
-                : RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? "mac"
+            var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+            var version = string.IsNullOrWhiteSpace(ThisAssembly.Git.BaseTag)
+                ? "dev"
+                : ThisAssembly.Git.BaseTag;
+
+            client.DefaultRequestHeaders.TryAddWithoutValidation("X-Launcher-Version", version);
+            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $"UnderMineLauncher/{version}");
+            return client;
+        }
+
+        private static (string Os, string Arch) GetApiPlatform()
+        {
+            var os = OperatingSystem.IsWindows() ? "windows"
+                : OperatingSystem.IsMacOS() ? "mac"
                 : "linux";
 
             var arch = RuntimeInformation.OSArchitecture switch
             {
                 Architecture.Arm64 => "aarch64",
+                Architecture.Arm => "arm",
                 Architecture.X86 => "x32",
                 _ => "x64"
             };

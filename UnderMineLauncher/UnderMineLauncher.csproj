@@ -10,13 +10,15 @@
 		<UserSecretsId>ae8427de-0b72-4a83-9216-d8006319ae24</UserSecretsId>
 		<GitThisAssembly>true</GitThisAssembly>
 		<GitVisible>true</GitVisible>
+		<!-- Windows are constructed through DI, not the Avalonia runtime XAML loader. -->
+		<NoWarn>$(NoWarn);AVLN:0005;AVLN3001</NoWarn>
 	</PropertyGroup>
 
 	<ItemGroup>
-		<PackageReference Include="Avalonia" Version="11.0.10" />
-		<PackageReference Include="Avalonia.Desktop" Version="11.0.10" />
-		<PackageReference Include="Avalonia.Themes.Fluent" Version="11.0.10" />
-		<PackageReference Include="Avalonia.Fonts.Inter" Version="11.0.10" />
+		<PackageReference Include="Avalonia" Version="11.3.10" />
+		<PackageReference Include="Avalonia.Desktop" Version="11.3.10" />
+		<PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.10" />
+		<PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.10" />
 		<PackageReference Include="DotNetEnv" Version="3.1.1" />
 		<PackageReference Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="9.0.0" />
 		<PackageReference Include="Microsoft.Extensions.Hosting" Version="9.0.0" />
@@ -36,12 +38,10 @@
 	<ItemGroup>
 		<AvaloniaResource Include="Assets\**" />
 		<AvaloniaResource Include="Fonts\**" />
+		<AvaloniaResource Include="Styles\**" />
 	</ItemGroup>
 
 	<ItemGroup>
 		<Content Include="256x256.ico" />
-		<None Update="appsettings.json">
-			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-		</None>
 	</ItemGroup>
 </Project>

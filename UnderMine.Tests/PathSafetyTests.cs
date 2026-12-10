@@ -1,0 +1,65 @@
+using System;
+using System.IO;
+using UnderMine.Core.Game;
+using Xunit;
+
+namespace UnderMine.Tests;
+
+public class PathSafetyTests
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "undermine-path-tests");
+
+    [Fact]
+    public void NormalRelativePath_IsUnderRoot()
+    {
+        var resolved = PathSafety.ResolveUnderRoot(_root, "mods/example.jar");
+
+        Assert.StartsWith(Path.GetFullPath(_root), resolved, StringComparison.OrdinalIgnoreCase);
+        Assert.EndsWith(Path.Combine("mods", "example.jar"), resolved, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("../evil.txt")]
+    [InlineData("..\\evil.txt")]
+    [InlineData("mods/../../evil.txt")]
+    [InlineData("/etc/passwd")]
+    public void EscapingOrAbsolutePaths_AreRejected(string relativePath)
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            PathSafety.ResolveUnderRoot(_root, relativePath));
+    }
+
+    [Fact]
+    public void DotDotThatStaysInsideRoot_IsAllowed()
+    {
+        var resolved = PathSafety.ResolveUnderRoot(_root, "mods/../config/settings.json");
+
+        Assert.Contains(Path.Combine("config", "settings.json"), resolved);
+    }
+
+    [Fact]
+    public void EmptyPath_IsRejected()
+    {
+        Assert.Throws<ArgumentException>(() => PathSafety.ResolveUnderRoot(_root, ""));
+        Assert.Throws<ArgumentException>(() => PathSafety.ResolveUnderRoot(_root, "   "));
+    }
+}
+
+public class PruneProtectionTests
+{
+    [Theory]
+    [InlineData("config/mymod.cfg")]
+    [InlineData("defaultconfigs/mymod.cfg")]
+    [InlineData("shaderpacks/custom.zip")]
+    [InlineData("resourcepacks/custom.zip")]
+    public void UserContentInBuildManagedDirectories_IsProtected(string path)
+    {
+        Assert.True(ClientSyncService.IsProtected(path));
+    }
+
+    [Fact]
+    public void BuildManagedMods_AreNotProtected()
+    {
+        Assert.False(ClientSyncService.IsProtected("mods/example.jar"));
+    }
+}

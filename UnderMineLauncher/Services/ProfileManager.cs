@@ -3,6 +3,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using UnderMine.Services;
@@ -13,6 +14,20 @@ namespace UnderMine.Models
     {
         public bool SaveUser { get; set; } = false;
         public string? Username { get; set; }
+
+        /// <summary>
+        /// Пароль для автозаполнения. В памяти хранится открытым, на диск пишется
+        /// только шифрованное значение <see cref="EncryptedPassword"/>.
+        /// </summary>
+        [JsonIgnore]
+        public string? Password
+        {
+            get => Decrypt(EncryptedPassword ?? string.Empty);
+            set => EncryptedPassword = Encrypt(value ?? string.Empty);
+        }
+
+        public string? EncryptedPassword { get; set; }
+
         public int MemorySettings { get; set; } = 6144;
         public string? JavaPath { get; set; }
 
@@ -25,7 +40,7 @@ namespace UnderMine.Models
         private static readonly string SettingsPath = GetSettingsPath();
         private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
-        // Encryption key and IV (in production, these should be derived from a user-specific secret)
+        // Encryption key and IV for the stored password (fixed for this launcher build).
         private static readonly byte[] EncryptionKey = DeriveKey("UnderMineLauncher_SecretKey_2024");
         private static readonly byte[] EncryptionIV = new byte[16] { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F };
 
@@ -33,10 +48,24 @@ namespace UnderMine.Models
         {
             var pathService = new SystemService();
             string baseStorage = pathService.GetStorageDirectory()?.Value ?? AppDomain.CurrentDomain.BaseDirectory;
-            string appDir = Path.Combine(baseStorage, "UnderMine");
 
-            Directory.CreateDirectory(appDir);
-            return Path.Combine(appDir, "settings.json");
+            // Older builds nested settings under <AppData>/UnderMine/UnderMine. Move them to the
+            // expected <AppData>/UnderMine/settings.json on first launch so upgrades keep settings.
+            var legacyPath = Path.Combine(baseStorage, "UnderMine", "settings.json");
+            var settingsPath = Path.Combine(baseStorage, "settings.json");
+
+            try
+            {
+                Directory.CreateDirectory(baseStorage);
+                if (!File.Exists(settingsPath) && File.Exists(legacyPath))
+                    File.Move(legacyPath, settingsPath);
+            }
+            catch
+            {
+                // Best effort: if migration fails, a new settings file will be created.
+            }
+
+            return settingsPath;
         }
 
         public async Task Save()
@@ -84,9 +113,7 @@ namespace UnderMine.Models
             }
         }
 
-        /// <summary>
-        /// Encrypts a string using AES encryption
-        /// </summary>
+        /// <summary>Encrypts a string with AES (CBC, fixed key/IV).</summary>
         public static string Encrypt(string plainText)
         {
             if (string.IsNullOrEmpty(plainText)) return string.Empty;
@@ -102,9 +129,7 @@ namespace UnderMine.Models
             return Convert.ToBase64String(encryptedBytes);
         }
 
-        /// <summary>
-        /// Decrypts a string using AES encryption
-        /// </summary>
+        /// <summary>Decrypts a string encrypted by <see cref="Encrypt"/>.</summary>
         public static string Decrypt(string cipherText)
         {
             if (string.IsNullOrEmpty(cipherText)) return string.Empty;
@@ -127,13 +152,12 @@ namespace UnderMine.Models
             }
         }
 
-        /// <summary>
-        /// Derives a 256-bit key from a password using SHA256
-        /// </summary>
+        /// <summary>Derives a 256-bit key from a password using SHA256.</summary>
         private static byte[] DeriveKey(string password)
         {
             using var sha256 = SHA256.Create();
             return sha256.ComputeHash(Encoding.UTF8.GetBytes(password));
         }
+
     }
 }

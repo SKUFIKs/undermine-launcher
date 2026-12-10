@@ -34,7 +34,7 @@ namespace UnderMine.Core.Game
                 if (!relative.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)) continue;
                 if (!IsNativeForPlatform(Path.GetFileName(relative), classifier)) continue;
 
-                var jarPath = Path.Combine(gameDir, relative.Replace('/', Path.DirectorySeparatorChar));
+                var jarPath = PathSafety.ResolveUnderRoot(gameDir, relative);
                 if (!File.Exists(jarPath)) continue;
 
                 try

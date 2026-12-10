@@ -1,0 +1,114 @@
+name: Build and Release Launcher
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ github.ref_name }}
+    runs-on: windows-latest
+    environment: ${{ (contains(github.ref_name, '-debug') || contains(github.ref_name, '-dev') || contains(github.ref_name, '-beta')) && 'debug' || 'release' }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Determine configuration
+        id: cfg
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $version = $tag.TrimStart('v')
+
+          if ($tag -match '-(debug|dev|beta)') {
+            $config = 'Debug'
+            $prerelease = 'true'
+            $envFile = '.env.debug'
+            $packId = 'UnderMineDebug'
+          } else {
+            $config = 'Release'
+            $prerelease = 'false'
+            $envFile = '.env.release'
+            $packId = 'UnderMine'
+          }
+
+          @"
+          config=$config
+          prerelease=$prerelease
+          env_file=$envFile
+          pack_id=$packId
+          version=$version
+          "@ | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Publish launcher
+        shell: pwsh
+        run: |
+          dotnet publish UnderMineLauncher/UnderMineLauncher.csproj `
+            -c ${{ steps.cfg.outputs.config }} `
+            -r win-x64 `
+            --self-contained true `
+            -p:Version=${{ steps.cfg.outputs.version }} `
+            -o publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          if (-not (Test-Path ${{ steps.cfg.outputs.env_file }})) {
+            throw "Missing environment file: ${{ steps.cfg.outputs.env_file }}"
+          }
+
+          Copy-Item -LiteralPath ${{ steps.cfg.outputs.env_file }} -Destination publish\.env -Force
+
+          # appsettings.json is no longer used by the launcher.
+          if (Test-Path publish\appsettings.json) {
+            Remove-Item publish\appsettings.json -Force
+          }
+
+      - name: Create portable zip
+        shell: pwsh
+        run: |
+          if (-not (Test-Path publish\.env)) {
+            throw "publish\.env is missing; the installer would not know the API URL."
+          }
+
+          Compress-Archive -Path publish\* `
+            -DestinationPath "Launcher-${{ github.ref_name }}-win-x64.zip" `
+            -Force
+
+      - name: Install Velopack CLI
+        shell: pwsh
+        run: |
+          if (-not (Get-Command vpk -ErrorAction SilentlyContinue)) {
+            dotnet tool install --global vpk
+            $tools = Join-Path $env:USERPROFILE '.dotnet\tools'
+            $env:PATH = "$tools;$env:PATH"
+          }
+
+      - name: Package with Velopack
+        shell: pwsh
+        run: |
+          vpk pack `
+            --packId ${{ steps.cfg.outputs.pack_id }} `
+            --packVersion ${{ steps.cfg.outputs.version }} `
+            --packDir publish `
+            --mainExe UnderMineLauncher.exe `
+            --outputDir Releases
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: UnderMine Launcher ${{ github.ref_name }}
+          tag_name: ${{ github.ref_name }}
+          prerelease: ${{ steps.cfg.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          files: |
+            Launcher-${{ github.ref_name }}-win-x64.zip
+            Releases/**
