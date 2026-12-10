@@ -15,7 +15,7 @@ jobs:
     environment: ${{ (contains(github.ref_name, '-debug') || contains(github.ref_name, '-dev') || contains(github.ref_name, '-beta')) && 'debug' || 'release' }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
