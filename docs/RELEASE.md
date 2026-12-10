@@ -18,8 +18,12 @@ Workflow `.github/workflows/release.yml`:
 - берёт содержимое `.env` из GitHub Secret `ENV_FILE` окружения `debug` или
   `release`;
 - собирает self-contained `win-x64`;
-- создаёт portable zip;
 - собирает Velopack-установщик (`UnderMineDebug` или `UnderMine`);
+- публикует в релиз файлы с понятными именами:
+  `undermine-launcher-<tag>-setup.exe` и
+  `undermine-launcher-<tag>-portable.zip`;
+- сохраняет служебные файлы Velopack (`RELEASES`, `*.nupkg`, `*.json`) для
+  автообновлений;
 - публикует GitHub Release, для Debug с флагом **Pre-release**.
 
 ## Защита тегов

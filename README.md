@@ -903,7 +903,8 @@ vpk pack \
   - определяет Debug/Release по суффиксу `-debug` / `-dev` / `-beta`;
   - записывает `publish\.env` из GitHub Secret `ENV_FILE` окружения
     `debug` или `release`;
-  - собирает `win-x64`, portable zip и Velopack setup;
+  - собирает `undermine-launcher-<tag>-setup.exe` и
+    `undermine-launcher-<tag>-portable.zip`;
   - публикует GitHub Release (для Debug — Pre-release).
 - `.github/workflows/ci-security.yml` — сборка Debug/Release, проверка уязвимых
   NuGet-пакетов и Gitleaks. CodeQL работает через GitHub default setup

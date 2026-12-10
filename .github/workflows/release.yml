@@ -72,17 +72,6 @@ jobs:
           }
           [IO.File]::WriteAllText('publish\.env', $env:ENV_FILE, [Text.UTF8Encoding]::new($false))
 
-      - name: Create portable zip
-        shell: pwsh
-        run: |
-          if (-not (Test-Path publish\.env)) {
-            throw "publish\.env is missing; the installer would not know the API URL."
-          }
-
-          Compress-Archive -Path publish\* `
-            -DestinationPath "Launcher-${{ github.ref_name }}-win-x64.zip" `
-            -Force
-
       - name: Install Velopack CLI
         shell: pwsh
         run: |
@@ -95,6 +84,10 @@ jobs:
       - name: Package with Velopack
         shell: pwsh
         run: |
+          if (-not (Test-Path publish\.env)) {
+            throw "publish\.env is missing; the installer would not know the API URL."
+          }
+
           vpk pack `
             --packId ${{ steps.cfg.outputs.pack_id }} `
             --packVersion ${{ steps.cfg.outputs.version }} `
@@ -102,6 +95,24 @@ jobs:
             --mainExe UnderMineLauncher.exe `
             --outputDir Releases
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Prepare release assets
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $packId = '${{ steps.cfg.outputs.pack_id }}'
+          $setup = "Releases\$packId-win-Setup.exe"
+          $portable = "Releases\$packId-win-Portable.zip"
+
+          if (-not (Test-Path $setup)) { throw "Missing installer: $setup" }
+          if (-not (Test-Path $portable)) { throw "Missing portable package: $portable" }
+
+          New-Item -ItemType Directory -Path release-assets -Force | Out-Null
+          Copy-Item $setup "release-assets\undermine-launcher-$tag-setup.exe"
+          Copy-Item $portable "release-assets\undermine-launcher-$tag-portable.zip"
+          Copy-Item Releases\RELEASES release-assets\
+          Copy-Item Releases\*.nupkg release-assets\
+          Copy-Item Releases\*.json release-assets\
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -111,5 +122,4 @@ jobs:
           prerelease: ${{ steps.cfg.outputs.prerelease == 'true' }}
           generate_release_notes: true
           files: |
-            Launcher-${{ github.ref_name }}-win-x64.zip
-            Releases/**
+            release-assets/*
