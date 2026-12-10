@@ -365,6 +365,39 @@ Logging__LogLevel__Microsoft.AspNetCore=Warning
 `publish\.env` из GitHub Secret `ENV_FILE` окружения `debug` или `release`.
 Не добавляйте в env-файлы реальные токены и пароли.
 
+### GitHub Secrets
+
+Для сборок используются **environment secrets**, а не файлы в репозитории:
+
+| Окружение | Секрет | Содержимое |
+|---|---|---|
+| `debug` | `ENV_FILE` | staging-конфигурация `.env` |
+| `release` | `ENV_FILE` | production-конфигурация `.env` |
+
+Секреты уже созданы. Обновить их можно так:
+
+```powershell
+Get-Content .env.debug -Raw |
+  gh secret set ENV_FILE --env debug --repo SKUFIKs/undermine-launcher
+
+Get-Content .env.release -Raw |
+  gh secret set ENV_FILE --env release --repo SKUFIKs/undermine-launcher
+```
+
+`release.yml` сам определяет окружение по тегу и записывает секрет в
+`publish\.env`:
+
+- `v1.2.0` → `release`;
+- `v1.2.0-debug.2`, `v1.2.0-beta.1`, `v1.2.0-dev.1` → `debug`.
+
+В окружении `release` включён required reviewer, поэтому production-сборка
+ждёт подтверждения в GitHub.
+
+> `ENV_FILE` попадает внутрь установщика и portable zip, поэтому в нём должны
+> быть только публичные настройки API. Пароли, JWT, приватные ключи и
+> сертификаты подписи храните в отдельных секретах окружения и не записывайте
+> в `publish\.env`.
+
 ### Настройки в UI
 
 Вкладка **Settings**:
@@ -870,6 +903,41 @@ dotnet test UnderMineLauncher.sln
 
 Разные pack ID позволяют устанавливать debug и release рядом.
 
+### Путь установки Velopack
+
+`Setup.exe` от Velopack — one-click installer: окна выбора папки нет. По
+умолчанию приложение ставится в:
+
+```text
+%LocalAppData%\UnderMineDebug   # Debug
+%LocalAppData%\UnderMine        # Release
+```
+
+Путь можно задать при запуске установщика:
+
+```powershell
+.\undermine-launcher-v1.2.0-debug.2-setup.exe --installto "D:\Games\UnderMine"
+# или
+.\undermine-launcher-v1.2.0-debug.2-setup.exe -t "D:\Games\UnderMine"
+```
+
+`Setup.exe` устанавливает приложение для текущего пользователя и не запрашивает
+повышение прав, поэтому путь в `Program Files` может быть недоступен. Для
+per-machine установки можно собрать MSI:
+
+```powershell
+vpk pack ... --msi --instLocation Either
+```
+
+Администратор сможет переопределить путь MSI при установке:
+
+```powershell
+msiexec /i UnderMine.msi VELOPACK_INSTALLDIR="D:\Games\UnderMine"
+```
+
+Если нужно именно окно выбора папки, потребуется отдельная обёртка над
+`Setup.exe`, которая вызывает его с `--installto`.
+
 ### Ручная сборка
 
 ```bash
@@ -893,9 +961,14 @@ vpk pack \
 | Тег | Конфигурация | API | GitHub Release |
 |---|---|---|---|
 | `v1.2.0` | Release | `https://api.undermine.click/` | обычный релиз |
-| `v1.2.0-debug.1` | Debug | `https://staging.undermine.click/` | Pre-release |
+| `v1.2.0-debug.2` | Debug | `https://staging.undermine.click/` | Pre-release |
 | `v1.2.0-beta.1` | Debug | `https://staging.undermine.click/` | Pre-release |
 | `v1.2.0-dev.1` | Debug | `https://staging.undermine.click/` | Pre-release |
+
+Актуальный тестовый релиз — `v1.2.0-debug.2`. В релиз публикуются
+`undermine-launcher-<tag>-setup.exe` и
+`undermine-launcher-<tag>-portable.zip`; служебные файлы Velopack
+(`RELEASES`, `*.nupkg`, `*.json`) остаются для автообновлений.
 
 - `.github/workflows/ci.yml` — restore/build/test на `windows-latest` для push в
   `main`/`master` и pull request.
