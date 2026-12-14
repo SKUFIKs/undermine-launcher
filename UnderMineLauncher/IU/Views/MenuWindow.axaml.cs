@@ -30,8 +30,10 @@ public partial class MenuWindow : Window
     private readonly ProcessLauncher _processLauncher;
     private readonly ServerListCache _serverCache;
     private readonly SessionStore _session;
+    private readonly UpdateService _updateService;
     private ProfileManager _userData = null!;
     private readonly ILogger<MenuWindow> _logger;
+    private bool _updateReadyNotified;
 
     private UserDto? _userInfo;
 
@@ -50,6 +52,7 @@ public partial class MenuWindow : Window
         ProcessLauncher processLauncher,
         ServerListCache serverCache,
         SessionStore session,
+        UpdateService updateService,
         ILogger<MenuWindow> logger)
     {
         InitializeComponent();
@@ -62,7 +65,11 @@ public partial class MenuWindow : Window
         _processLauncher = processLauncher;
         _serverCache = serverCache;
         _session = session;
+        _updateService = updateService;
         _logger = logger;
+
+        _updateService.StatusChanged += OnUpdateStatusChanged;
+        ApplyUpdateStatus(_updateService.Status);
 
         // The API pings servers every 30 s by default; refresh the picker at a lighter
         // cadence so the online dots and player counts stay reasonably fresh.
@@ -88,6 +95,7 @@ public partial class MenuWindow : Window
         _processLauncher.GameExited -= OnGameExited;
         _reporter.OnLog -= UpdateConsoleLabel;
         _reporter.OnProgressUpdate -= UpdateProgress;
+        _updateService.StatusChanged -= OnUpdateStatusChanged;
         _statusTimer.Stop();
 
         _installCts?.Cancel();
@@ -117,6 +125,33 @@ public partial class MenuWindow : Window
                 await MainToast.ShowMessage(msg, isError: false);
             }
         });
+    }
+
+    private void OnUpdateStatusChanged(object? sender, LauncherUpdateStatus status)
+    {
+        Dispatcher.UIThread.Post(() => ApplyUpdateStatus(status));
+    }
+
+    private void ApplyUpdateStatus(LauncherUpdateStatus status)
+    {
+        var show = status.State is LauncherUpdateState.Downloading or LauncherUpdateState.Ready;
+        UpdateStatusText.IsVisible = show;
+        ApplyUpdateButton.IsVisible = status.State == LauncherUpdateState.Ready;
+
+        if (show)
+            UpdateStatusText.Text = status.Message;
+
+        if (status.State == LauncherUpdateState.Ready && !_updateReadyNotified)
+        {
+            _updateReadyNotified = true;
+            _ = MainToast.ShowMessage(status.Message, isError: false);
+        }
+    }
+
+    private void ApplyUpdateButton_OnClick(object? sender, RoutedEventArgs e)
+    {
+        if (!_updateService.TryApplyAndRestart())
+            ShowError("Обновление ещё не загружено.");
     }
 
     private async Task InitWindowAsync()

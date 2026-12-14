@@ -74,7 +74,10 @@ API выдаёт JWT, список серверов, статусы, клиен�
 - Краш-окно с локальным отчётом, копированием, открытием папки и **опциональной**
   отправкой логов в API только после согласия игрока.
 - Настройки памяти, Java и папки установки.
-- Windows-релиз через Velopack.
+- Кроссплатформенная упаковка Velopack: Windows Setup/MSI, Linux AppImage,
+  macOS `.pkg`/portable zip.
+- Фоновые обновления через Velopack с загрузкой в фоне и применением после
+  перезапуска лаунчера.
 
 ---
 
@@ -196,10 +199,11 @@ API выдаёт JWT, список серверов, статусы, клиен�
 ## Стек
 
 - **.NET 9**, C#.
-- **Avalonia 11.3.10** — кроссплатформенный UI (релиз сейчас Windows-only).
+- **Avalonia 11.3.10** — кроссплатформенный UI.
 - **Microsoft.Extensions.Hosting** / DI / Configuration.
 - **Serilog** — консоль, rolling-логи и отдельный лог на каждый запуск.
-- **Velopack 0.0.1298** — установка, обновление и упаковка Windows-релиза.
+- **Velopack 0.0.1298** — установка, фоновые обновления и упаковка
+  Windows/Linux/macOS-релизов.
 - **GitInfo** — версия и commit в UI/логах.
 - **xUnit** — тесты.
 - **DotNetEnv** — конфигурация только через `.env`.
@@ -209,7 +213,7 @@ API выдаёт JWT, список серверов, статусы, клиен�
 
 ## Требования
 
-- Windows 10/11 для готового релиза.
+- Windows 10/11, Linux x64 (AppImage) или macOS x64/arm64.
 - [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0) для сборки.
 - Доступ к API UnderMine. URL задаётся в `.env`; локальные `.env.debug` /
   `.env.release` не коммитятся, а CI получает их из GitHub Secret `ENV_FILE`.
@@ -249,6 +253,7 @@ UnderMineLauncher/
 │   ├── JavaRuntimeDescriptor.cs
 │   └── SystemMetadata.cs
 ├── Services/
+│   ├── UpdateService.cs        фоновые проверки/загрузка Velopack
 │   ├── ProfileManager.cs
 │   ├── SessionStore.cs
 │   ├── ServerListCache.cs
@@ -346,6 +351,16 @@ API__BaseUrl=http://127.0.0.1:5000
 | `API__JavaRuntimeEndpoint` | `/api/v1.0/java` | Java runtime |
 | `API__ReportsEndpoint` | `/api/v1.0/reports` | Краш-репорты |
 
+### Параметры обновлений
+
+| Переменная `.env` | По умолчанию | Назначение |
+|---|---|---|
+| `Update__Enabled` | `true` | Проверять обновления в фоне |
+| `Update__RepositoryUrl` | GitHub-репозиторий лаунчера | Источник релизов Velopack |
+| `Update__Prerelease` | авто по тегу | `true` — pre-release (debug/beta/dev), `false` — только stable |
+| `Update__InitialDelaySeconds` | `12` | Пауза перед первой проверкой |
+| `Update__CheckIntervalMinutes` | `360` | Интервал повторных проверок |
+
 Пример `.env`:
 
 ```env
@@ -356,6 +371,12 @@ API__BaseUrl=https://staging.undermine.click/
 
 API__ServerStatusEndpoint=/api/v1.0/servers/status
 API__ReportsEndpoint=/api/v1.0/reports
+
+# Velopack background updates (defaults are suitable for production)
+# Update__Enabled=true
+# Update__InitialDelaySeconds=12
+# Update__CheckIntervalMinutes=360
+
 Logging__LogLevel__Default=Information
 Logging__LogLevel__Microsoft.AspNetCore=Warning
 ```
@@ -388,7 +409,7 @@ Get-Content .env.release -Raw |
 `publish\.env`:
 
 - `v1.2.0` → `release`;
-- `v1.2.0-debug.2`, `v1.2.0-beta.1`, `v1.2.0-dev.1` → `debug`.
+- `v1.2.0-debug.3`, `v1.2.0-beta.1`, `v1.2.0-dev.1` → `debug`.
 
 В окружении `release` включён required reviewer, поэтому production-сборка
 ждёт подтверждения в GitHub.
@@ -822,6 +843,7 @@ instances/<Server>/    игровые инстансы
 | Краш-репорты | Только с согласия; секреты вырезаются; файлы в PostgreSQL |
 | Device ID | SHA-256 от стабильного идентификатора; исходное значение не уходит |
 | Java | Проверка размера/SHA-256; `downloadUrl` ограничен хостом API |
+| Обновления | Velopack проверяет размер и SHA-256 пакета; источник — HTTPS GitHub Releases |
 | Повторный запуск | Один игровой процесс на лаунчер |
 | Сессия | JWT можно отозвать на сервере (`token_version`) |
 
@@ -861,7 +883,7 @@ instances/<Server>/    игровые инстансы
 dotnet test UnderMineLauncher.sln
 ```
 
-Сейчас **97 тестов**. Покрыто:
+Сейчас **106 тестов**. Покрыто:
 
 - path safety и prune-политики;
 - синхронизация, classpath и ZIP-чанки;
@@ -880,31 +902,41 @@ dotnet test UnderMineLauncher.sln
 
 ## Сборка и релиз
 
-### Локальные установщики (Debug и Release)
+### Локальная упаковка
 
 ```powershell
-# оба установщика
-.\build-installers.ps1
+# Debug (staging)
+.\build-installers.ps1 -Target Debug -DebugVersion 1.2.0-debug.3 -Channel win-debug
 
-# только один
-.\build-installers.ps1 -Target Debug
-.\build-installers.ps1 -Target Release -ReleaseVersion 1.2.0
+# Release (production)
+.\build-installers.ps1 -Target Release -ReleaseVersion 1.2.0 -Channel win
 ```
 
-| Сборка | API | Pack ID | Версия по умолчанию | Установщик |
-|---|---|---|---|---|
-| Debug | `https://staging.undermine.click/` | `UnderMineDebug` | `1.0.0-debug.1` | `artifacts/debug/releases/UnderMineDebug-win-Setup.exe` |
-| Release | `https://api.undermine.click/` | `UnderMine` | `1.0.0` | `artifacts/release/releases/UnderMine-win-Setup.exe` |
+Скрипт определяет текущую ОС и создаёт self-contained пакет для переданного
+runtime:
+
+| ОС | Runtime | Результат |
+|---|---|---|
+| Windows | `win-x64` | `*Setup.exe`, `*Portable.zip`, `*-win-x64-Setup.msi` |
+| Linux | `linux-x64` | `*.AppImage` |
+| macOS Intel | `osx-x64` | `*.pkg`, portable zip |
+| macOS Apple Silicon | `osx-arm64` | `*.pkg`, portable zip |
 
 Скрипт:
 
-- делает self-contained `win-x64` publish;
-- берёт локальные `.env.debug` / `.env.release` (gitignored) или пути из
-  `-DebugEnvFile` / `-ReleaseEnvFile` и копирует выбранный файл в `.env`;
-- упаковывает Velopack и печатает путь к `*Setup.exe`;
-- ставит `vpk` глобально, если его нет.
+- делает publish с выбранной конфигурацией и runtime;
+- берёт `.env.debug` / `.env.release` (gitignored) или пути из
+  `-DebugEnvFile` / `-ReleaseEnvFile` и копирует файл в `.env` рядом с
+  исполняемым файлом;
+- упаковывает Velopack с `--channel`;
+- на Windows дополнительно собирает GUI MSI-обёртку через WiX;
+- ставит `vpk` (и WiX на Windows) глобально, если их нет.
 
-Разные pack ID позволяют устанавливать debug и release рядом.
+Разные pack ID (`UnderMineDebug` / `UnderMine`) позволяют устанавливать debug и
+release рядом. CI использует отдельные каналы по ОС, архитектуре и типу сборки.
+
+На Linux/macOS скрипт запускается через PowerShell 7 (`pwsh`) и требует явно
+передать соответствующий `-Runtime` (например, `linux-x64` или `osx-arm64`).
 
 ### Путь установки Velopack
 
@@ -919,43 +951,76 @@ dotnet test UnderMineLauncher.sln
 Путь можно задать при запуске установщика:
 
 ```powershell
-.\undermine-launcher-v1.2.0-debug.2-setup.exe --installto "D:\Games\UnderMine"
+.\undermine-launcher-v1.2.0-debug.3-win-x64-setup.exe --installto "D:\Games\UnderMine"
 # или
-.\undermine-launcher-v1.2.0-debug.2-setup.exe -t "D:\Games\UnderMine"
+.\undermine-launcher-v1.2.0-debug.3-win-x64-setup.exe -t "D:\Games\UnderMine"
 ```
 
 `Setup.exe` устанавливает приложение для текущего пользователя и не запрашивает
-повышение прав, поэтому путь в `Program Files` может быть недоступен. Для
-per-machine установки можно собрать MSI:
+повышение прав, поэтому путь в `Program Files` может быть недоступен.
+`build-installers.ps1` на Windows дополнительно собирает MSI-обёртку, которая
+позволяет выбрать папку через WiX UI:
 
-```powershell
-vpk pack ... --msi --instLocation Either
+```text
+artifacts/release/releases/UnderMine-win-x64-Setup.msi
 ```
 
-Администратор сможет переопределить путь MSI при установке:
+MSI запускает Velopack `Setup.exe --silent --installto ...`; дальнейшие
+обновления всё равно идут через Velopack.
 
-```powershell
-msiexec /i UnderMine.msi VELOPACK_INSTALLDIR="D:\Games\UnderMine"
-```
-
-Если нужно именно окно выбора папки, потребуется отдельная обёртка над
-`Setup.exe`, которая вызывает его с `--installto`.
+Если нужен именно `Setup.exe` без MSI, используйте `--installto`. Если нужен
+свой wizard выбора папки, потребуется отдельная обёртка над `Setup.exe`.
 
 ### Ручная сборка
 
-```bash
-dotnet publish UnderMineLauncher/UnderMineLauncher.csproj \
-  -c Release -r win-x64 --self-contained true -o publish
+Windows:
 
-# обязательный .env рядом с exe
+```powershell
+dotnet publish UnderMineLauncher/UnderMineLauncher.csproj `
+  -c Release -r win-x64 --self-contained true -o publish
 Copy-Item .env.release publish\.env
 
 dotnet tool install --global vpk
+vpk pack `
+  --packId UnderMine `
+  --packVersion 1.0.0 `
+  --packDir publish `
+  --channel win `
+  --mainExe UnderMineLauncher.exe `
+  --icon UnderMineLauncher\256x256.ico `
+  --outputDir Releases
+```
+
+Linux:
+
+```bash
+dotnet publish UnderMineLauncher/UnderMineLauncher.csproj \
+  -c Release -r linux-x64 --self-contained true -o publish
+cp .env.release publish/.env
+
 vpk pack \
   --packId UnderMine \
   --packVersion 1.0.0 \
   --packDir publish \
-  --mainExe UnderMineLauncher.exe \
+  --channel linux-x64 \
+  --icon UnderMineLauncher/256x256.png \
+  --outputDir Releases
+```
+
+macOS (Intel или Apple Silicon):
+
+```bash
+RID=osx-arm64   # или osx-x64
+dotnet publish UnderMineLauncher/UnderMineLauncher.csproj \
+  -c Release -r "$RID" --self-contained true -o publish
+cp .env.release publish/.env
+
+vpk pack \
+  --packId UnderMine \
+  --packVersion 1.0.0 \
+  --packDir publish \
+  --channel "$RID" \
+  --icon UnderMineLauncher/AppIcon.icns \
   --outputDir Releases
 ```
 
@@ -964,23 +1029,47 @@ vpk pack \
 | Тег | Конфигурация | API | GitHub Release |
 |---|---|---|---|
 | `v1.2.0` | Release | `https://api.undermine.click/` | обычный релиз |
-| `v1.2.0-debug.2` | Debug | `https://staging.undermine.click/` | Pre-release |
+| `v1.2.0-debug.3` | Debug | `https://staging.undermine.click/` | Pre-release |
 | `v1.2.0-beta.1` | Debug | `https://staging.undermine.click/` | Pre-release |
 | `v1.2.0-dev.1` | Debug | `https://staging.undermine.click/` | Pre-release |
 
-Актуальный тестовый релиз — `v1.2.0-debug.2`. В релиз публикуются
-`undermine-launcher-<tag>-setup.exe` и
-`undermine-launcher-<tag>-portable.zip`; служебные файлы Velopack
-(`RELEASES`, `*.nupkg`, `*.json`) остаются для автообновлений.
+Workflow `.github/workflows/release.yml` собирает матрицу:
+
+- Windows x64 (`win-x64`) → Setup, portable zip, MSI;
+- Linux x64 (`linux-x64`) → AppImage;
+- macOS Intel (`osx-x64`) и Apple Silicon (`osx-arm64`) → `.pkg` и portable zip.
+
+Каналы Velopack:
+
+| Платформа | Release | Debug |
+|---|---|---|
+| Windows x64 | `win` | `win-debug` |
+| Linux x64 | `linux-x64` | `linux-x64-debug` |
+| macOS x64 | `osx-x64` | `osx-x64-debug` |
+| macOS arm64 | `osx-arm64` | `osx-arm64-debug` |
+
+В релиз публикуются:
+
+```text
+undermine-launcher-<tag>-win-x64-setup.exe
+undermine-launcher-<tag>-win-x64-setup.msi
+undermine-launcher-<tag>-win-x64-portable.zip
+undermine-launcher-<tag>-linux-x64.AppImage
+undermine-launcher-<tag>-osx-x64.pkg
+undermine-launcher-<tag>-osx-arm64.pkg
+undermine-launcher-<tag>-osx-*-portable.zip
+```
+
+Служебные файлы Velopack (`releases.<channel>.json`, `*.nupkg`, `RELEASES*`)
+остаются с исходными именами — по ним работают фоновые обновления.
 
 - `.github/workflows/ci.yml` — restore/build/test на `windows-latest` для push в
   `main`/`master` и pull request.
 - `.github/workflows/release.yml` — по тегу `v*`:
   - определяет Debug/Release по суффиксу `-debug` / `-dev` / `-beta`;
-  - записывает `publish\.env` из GitHub Secret `ENV_FILE` окружения
-    `debug` или `release`;
-  - собирает `undermine-launcher-<tag>-setup.exe` и
-    `undermine-launcher-<tag>-portable.zip`;
+  - записывает `.env` из GitHub Secret `ENV_FILE` окружения `debug` или
+    `release` и передаёт его всем платформенным сборкам;
+  - собирает пакеты на Windows, Linux и macOS;
   - публикует GitHub Release (для Debug — Pre-release).
 - `.github/workflows/ci-security.yml` — сборка Debug/Release, проверка уязвимых
   NuGet-пакетов и Gitleaks. CodeQL работает через GitHub default setup
@@ -989,9 +1078,36 @@ vpk pack \
 - `scripts/setup-github.ps1` — tag ruleset `release-tags`, окружения `debug` /
   `release`, read-only `GITHUB_TOKEN`, Dependabot alerts. Подробности:
   [`docs/RELEASE.md`](docs/RELEASE.md).
-- Linux/macOS-упаковка пока не настроена.
 
 Версия в UI и логах берётся из GitInfo (`ThisAssembly.Git.BaseTag`).
+
+### Фоновые обновления
+
+Обновления работают через Velopack и GitHub Releases:
+
+1. После запуска `UpdateService` ждёт 12 секунд и проверяет
+   `GithubSource` своего канала.
+2. Если доступна новая версия, она скачивается в фоне; прогресс виден в
+   боковой панели.
+3. Лаунчер **не перезапускается сам**. После загрузки появляется надпись
+   «Обновление загружено. Перезапустите лаунчер» и кнопка «Перезапустить».
+4. При следующем запуске `VelopackApp` автоматически применяет скачанный пакет
+   до открытия UI. Кнопка «Перезапустить» делает то же самое сразу по действию
+   пользователя.
+5. Повторная проверка выполняется каждые 6 часов.
+
+Особенности:
+
+- обновления работают только для **установленной** версии; portable zip и
+  запуск из `bin/Debug` их не получают;
+- debug/beta/dev-сборки читают GitHub **pre-release**, stable — обычные релизы;
+- канал задаётся при упаковке (`--channel`) и хранится в установленной версии;
+- Windows Setup/MSI, Linux AppImage и macOS `.app/.pkg` обновляются одним и тем
+  же механизмом;
+- без подписи кода Windows SmartScreen и macOS Gatekeeper могут блокировать
+  установщик или обновление;
+- первый переход на версию с `UpdateService` нужно выполнить вручную: старые
+  сборки ещё не умеют проверять обновления.
 
 ---
 
@@ -1037,9 +1153,13 @@ dotnet build UnderMineLauncher.sln -p:UseAppHost=false
 
 ## Известные ограничения
 
-- Релиз собирается только под **Windows x64**; Linux/macOS-пакеты отложены.
-- Автообновление Velopack не реализовано: `VelopackApp` используется только для
-  install/uninstall-хуков.
+- Portable zip не обновляется автоматически: для него нужно скачать новый архив.
+- Пакеты собираются без подписи кода; для production нужны сертификаты Windows
+  и Apple Developer ID/notarization.
+- macOS App Sandbox не поддерживается Velopack: приложение должно
+  распространяться вне Mac App Store.
+- Автообновление проверяет только GitHub Releases и не поддерживает собственный
+  HTTP-сервер без изменения `Update__RepositoryUrl`/кода.
 - Нет кнопки принудительной остановки уже запущенной игры (только блокировка второго
   запуска).
 - Офлайн-режим ограничен: кэшированные серверы/манифест работают, если сессия уже

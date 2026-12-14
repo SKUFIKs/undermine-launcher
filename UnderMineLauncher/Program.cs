@@ -26,7 +26,9 @@ class Program
     public static void Main(string[] args)
     {
         // Velopack hooks (install/update/uninstall) must run before any application code.
-        VelopackApp.Build().Run();
+        // A downloaded update is applied automatically on the next normal launch; the
+        // running process itself is never restarted by the background updater.
+        VelopackApp.Build().SetAutoApplyOnStartup(true).Run();
 
         // Load .env next to the executable first; fall back to the current directory for
         // development (dotnet run from the repository root).
@@ -109,6 +111,9 @@ class Program
                     services.Configure<ContextData>(context.Configuration.GetSection("Api"));
                     services.AddSingleton(sp => sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ContextData>>().Value);
 
+                    services.Configure<LauncherUpdateOptions>(context.Configuration.GetSection("Update"));
+                    services.AddSingleton(sp => sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<LauncherUpdateOptions>>().Value);
+
                     // HTTP Client
                     services.AddSingleton<HttpClient>(sp =>
                     {
@@ -131,6 +136,7 @@ class Program
                     // Services
                     services.AddSingleton<SystemService>();
                     services.AddSingleton<ProgressService>();
+                    services.AddSingleton<UpdateService>();
                     services.AddSingleton<ProfileManager>();
                     services.AddSingleton<SessionStore>();
                     services.AddSingleton<ServerListCache>();
@@ -158,6 +164,10 @@ class Program
                     "API base URL is not configured. Put a .env file next to UnderMineLauncher.exe " +
                     "with API__BaseUrl=... (see .env.debug / .env.release).");
             }
+
+            // Start the background update check after the host is fully configured. It
+            // downloads only; the pending package is applied by Velopack on next launch.
+            host.Services.GetRequiredService<UpdateService>().Start();
 
             BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         }
