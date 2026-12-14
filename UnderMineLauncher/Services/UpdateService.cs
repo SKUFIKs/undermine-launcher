@@ -271,8 +271,18 @@ public sealed class UpdateService : IDisposable
             }
         }
 
-        if (changed)
+        if (!changed)
+            return;
+
+        try
+        {
             StatusChanged?.Invoke(this, status);
+        }
+        catch (Exception ex)
+        {
+            // A broken UI subscriber must not stop the background loop.
+            _logger.LogWarning(ex, "Update status subscriber failed");
+        }
     }
 
     private static bool IsPrereleaseBuild()
