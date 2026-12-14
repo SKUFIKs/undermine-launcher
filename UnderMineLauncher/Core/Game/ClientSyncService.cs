@@ -53,6 +53,15 @@ namespace UnderMine.Core.Game
             FirstLaunchSettings.LaunchedMarkerFileName
         };
 
+        /// <summary>
+        /// Player-editable configs. Older manifests marked these FORCE_SYNC, which reset
+        /// keybindings and mod settings on every launch; treat them as download-once.
+        /// </summary>
+        private static readonly HashSet<string> UserConfigRoots = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "config"
+        };
+
         private long _lastProgressTicks;
 
         public ClientSyncService(ProgressService reporter, ILogger<ClientSyncService> logger)
@@ -128,9 +137,11 @@ namespace UnderMine.Core.Game
                 var localPath = PathSafety.ResolveUnderRoot(gameDir, file.Path);
                 var needsDownload = true;
 
-                if (file.Policy == SyncPolicy.Preserve)
+                if (file.Policy == SyncPolicy.Preserve || IsUserConfigPath(file.Path))
                 {
-                    // PRESERVE: never delete, never overwrite; only restore when missing.
+                    // PRESERVE / user config: never delete, never overwrite; only restore
+                    // when missing. The local check also keeps cached old manifests from
+                    // resetting keybindings after the API policy was corrected.
                     needsDownload = !File.Exists(localPath);
                 }
                 else if (file.Policy == SyncPolicy.DownloadOnce)
@@ -239,6 +250,14 @@ namespace UnderMine.Core.Game
 
             if (ProtectedRoots.Contains(segments[0])) return true;
             return ProtectedFiles.Contains(segments[^1]);
+        }
+
+        /// <summary>True for player-editable mod/client configuration.</summary>
+        public static bool IsUserConfigPath(string relativePath)
+        {
+            var segments = relativePath.Replace('\\', '/')
+                .Split('/', StringSplitOptions.RemoveEmptyEntries);
+            return segments.Length > 0 && UserConfigRoots.Contains(segments[0]);
         }
 
         /// <summary>
