@@ -70,17 +70,20 @@ $launcherDir = Join-Path $root 'UnderMineLauncher'
 $project = Join-Path $launcherDir 'UnderMineLauncher.csproj'
 $artifactsRoot = Join-Path $root 'artifacts'
 
-$isWindows = $env:OS -eq 'Windows_NT'
-$isMacOS = (-not $isWindows) -and ((& uname) -eq 'Darwin')
-$isLinux = (-not $isWindows) -and (-not $isMacOS)
+$runningOnWindows = [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
+    [System.Runtime.InteropServices.OSPlatform]::Windows)
+$runningOnMacOS = [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
+    [System.Runtime.InteropServices.OSPlatform]::OSX)
+$runningOnLinux = [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
+    [System.Runtime.InteropServices.OSPlatform]::Linux)
 
-if ($isWindows -and $Runtime -notlike 'win-*') {
+if ($runningOnWindows -and $Runtime -notlike 'win-*') {
     throw "On Windows use a win-* runtime (got '$Runtime')."
 }
-if ($isLinux -and $Runtime -notlike 'linux-*') {
+if ($runningOnLinux -and $Runtime -notlike 'linux-*') {
     throw "On Linux use a linux-* runtime (got '$Runtime')."
 }
-if ($isMacOS -and $Runtime -notlike 'osx-*') {
+if ($runningOnMacOS -and $Runtime -notlike 'osx-*') {
     throw "On macOS use an osx-* runtime (got '$Runtime')."
 }
 
@@ -105,7 +108,7 @@ function Ensure-DotnetGlobalTool {
             throw "Failed to install $PackageId (exit code $LASTEXITCODE)."
         }
 
-        $toolsPath = if ($isWindows) {
+        $toolsPath = if ($runningOnWindows) {
             Join-Path $env:USERPROFILE '.dotnet\tools'
         } else {
             Join-Path $HOME '.dotnet/tools'
@@ -125,7 +128,7 @@ $wixUiExt = "WixToolset.UI.wixext/$wixVersion"
 
 Ensure-DotnetGlobalTool -CommandName 'vpk' -PackageId 'vpk'
 
-if ($isWindows) {
+if ($runningOnWindows) {
     $globalTools = (& dotnet tool list --global | Out-String)
     if ($globalTools -notmatch "(?m)^wix\s+$([regex]::Escape($wixVersion))\b") {
         if ($globalTools -match '(?m)^wix\s+') {
@@ -334,17 +337,19 @@ function Build-Installer {
         $vpkArgs += @('--channel', $Channel)
     }
 
-    if ($isWindows) {
+    if ($runningOnWindows) {
         $vpkArgs += @(
             '--mainExe', 'UnderMineLauncher.exe'
             '--icon', (Join-Path $launcherDir '256x256.ico')
         )
-    } elseif ($isMacOS) {
+    } elseif ($runningOnMacOS) {
         $vpkArgs += @(
+            '--mainExe', 'UnderMineLauncher'
             '--icon', (Join-Path $launcherDir 'AppIcon.icns')
         )
     } else {
         $vpkArgs += @(
+            '--mainExe', 'UnderMineLauncher'
             '--icon', (Join-Path $launcherDir '256x256.png')
         )
     }
@@ -356,7 +361,7 @@ function Build-Installer {
 
     $installers = @()
 
-    if ($isWindows) {
+    if ($runningOnWindows) {
         $setupInstallers = @(Get-ChildItem -LiteralPath $releaseDir -Filter '*Setup.exe' -File)
         if ($setupInstallers.Count -eq 0) {
             throw "No Setup.exe installer was produced in $releaseDir."
@@ -373,7 +378,7 @@ function Build-Installer {
             -SetupExePath $setupInstallers[0].FullName
 
         $installers = @($setupInstallers + $msiFile)
-    } elseif ($isMacOS) {
+    } elseif ($runningOnMacOS) {
         $packages = @(Get-ChildItem -LiteralPath $releaseDir -Filter '*.pkg' -File)
         $portable = @(Get-ChildItem -LiteralPath $releaseDir -Filter '*.zip' -File)
         if ($packages.Count -eq 0 -and $portable.Count -eq 0) {

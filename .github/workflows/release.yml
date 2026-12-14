@@ -212,6 +212,7 @@ jobs:
             --packId "$pack_id" \
             --packVersion "$version" \
             --packDir publish \
+            --mainExe UnderMineLauncher \
             --packTitle 'UnderMine Launcher' \
             --packAuthors UnderMine \
             --runtime '${{ matrix.rid }}' \
@@ -253,6 +254,7 @@ jobs:
             --packId "$pack_id" \
             --packVersion "$version" \
             --packDir publish \
+            --mainExe UnderMineLauncher \
             --packTitle 'UnderMine Launcher' \
             --packAuthors UnderMine \
             --runtime '${{ matrix.rid }}' \
