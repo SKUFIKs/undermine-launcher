@@ -54,6 +54,16 @@ namespace UnderMine.Core.Game
         };
 
         /// <summary>
+        /// Roots owned by the build. Only files under these directories may be pruned.
+        /// Everything else at the instance root is mod/user data (Xaero, FancyMenu,
+        /// TACZ, Patchouli, etc.) and must survive synchronization.
+        /// </summary>
+        private static readonly HashSet<string> BuildManagedRoots = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "libraries", "assets", "versions", "mods", "natives", "runtime"
+        };
+
+        /// <summary>
         /// Player-editable configs. Older manifests marked these FORCE_SYNC, which reset
         /// keybindings and mod settings on every launch; treat them as download-once.
         /// </summary>
@@ -249,7 +259,12 @@ namespace UnderMine.Core.Game
             if (segments.Length == 0) return false;
 
             if (ProtectedRoots.Contains(segments[0])) return true;
-            return ProtectedFiles.Contains(segments[^1]);
+            if (ProtectedFiles.Contains(segments[^1])) return true;
+
+            // Do not prune unknown roots. Mods create per-instance data in folders/files
+            // such as tacz/, fancymenu_data/, xaero/, gtceu/ or patchouli_data.json; those
+            // are not part of the build manifest and must survive updates.
+            return !BuildManagedRoots.Contains(segments[0]);
         }
 
         /// <summary>True for player-editable mod/client configuration.</summary>
