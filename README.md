@@ -690,13 +690,26 @@ TPS не входит в Server List Ping. Он появляется тольк�
 
 ### Защищённые пути
 
-Помимо политик API, лаунчер **никогда не удаляет** пользовательские файлы в корнях:
+Prune выполняется **только внутри каталогов, которыми владеет сборка**:
+
+```text
+libraries, assets, versions, mods, natives, runtime
+```
+
+Все остальные каталоги и файлы в корне инстанса считаются пользовательскими и
+**не удаляются**, даже если их нет в манифесте. Это включает, например:
+
+```text
+tacz/, fancymenu_data/, xaero/, gtceu/, data/, ESM/,
+patchouli_data.json, rhino.local.properties
+```
+
+Также никогда не удаляются:
 
 ```text
 saves, screenshots, logs, crash-reports, backups, local,
 emblems, playerdata, stats, advancements, realms,
-config, defaultconfigs, shaderpacks, resourcepacks,
-natives, runtime
+config, defaultconfigs, shaderpacks, resourcepacks
 ```
 
 и файлы:
@@ -712,6 +725,8 @@ manifest.json, launched.marker
 - конфиги из сборки в `config/` **не перезаписываются**, если файл уже
   существует (политика `DOWNLOAD_ONCE`); отсутствующие файлы восстанавливаются;
 - другие конфиги в `config/`, которых нет в манифесте, **не удаляются**;
+- настройки и данные модов в неизвестных корневых папках (`tacz`, `fancymenu_data`,
+  `xaero`, `gtceu` и т.п.) сохраняются между запусками;
 - удалённый из сборки конфиг останется у игрока (защита от потери пользовательских
   настроек);
 - лишние моды в `mods/` не защищены и будут удалены, если их нет в манифесте;
@@ -883,7 +898,7 @@ instances/<Server>/    игровые инстансы
 dotnet test UnderMineLauncher.sln
 ```
 
-Сейчас **106 тестов**. Покрыто:
+Сейчас **114 тестов**. Покрыто:
 
 - path safety и prune-политики;
 - синхронизация, classpath и ZIP-чанки;

@@ -81,7 +81,7 @@ vpk pack --packId UnderMine --packVersion <ver> --packDir artifacts/win-x64
   - Файлы: `Core/Game/ClientSyncService.cs`, `Models/BuildManifest.cs`.
   - Сделать: согласовать с API (CT-02); защитить пользовательские папки или переносить их в отдельный слой; добавить настройку «не удалять лишние файлы».
   - Готово, когда: установленный вручную ресурспак переживает синхронизацию.
-  - **Сделано:** `config`, `defaultconfigs`, `shaderpacks`, `resourcepacks` добавлены в `ProtectedRoots`; файлы из манифеста по-прежнему синхронизируются, но пользовательские файлы в этих папках не prune-ятся. `optionsof.txt` добавлен в защищённые файлы. Добавлены тесты.
+  - **Сделано:** `config`, `defaultconfigs`, `shaderpacks`, `resourcepacks` добавлены в `ProtectedRoots`; файлы из манифеста по-прежнему синхронизируются, но пользовательские файлы в этих папках не prune-ятся. Дополнительно prune ограничен build-managed roots (`libraries`, `assets`, `versions`, `mods`, `natives`, `runtime`); любые неизвестные корневые папки и файлы (`tacz`, `fancymenu_data`, `xaero`, `gtceu`, `patchouli_data.json`) сохраняются. `optionsof.txt` добавлен в защищённые файлы. Добавлены тесты.
 
 - [x] **LNCH-09 · P1 · M — Жизненный цикл игры**
   - Проблема: `Process` не сохраняется, после запуска кнопка PLAY снова активна — можно запустить второй клиент; нет статуса «игра запущена», обработки выхода/креша.

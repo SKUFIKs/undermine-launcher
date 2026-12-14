@@ -52,15 +52,24 @@ public class PruneProtectionTests
     [InlineData("defaultconfigs/mymod.cfg")]
     [InlineData("shaderpacks/custom.zip")]
     [InlineData("resourcepacks/custom.zip")]
+    [InlineData("tacz/custom_gun_pack/data.json")]
+    [InlineData("fancymenu_data/layouts/main.txt")]
+    [InlineData("xaero/waypoints.txt")]
+    [InlineData("patchouli_data.json")]
+    [InlineData("gtceu/ore_veins.json")]
     public void UserContentInBuildManagedDirectories_IsProtected(string path)
     {
         Assert.True(ClientSyncService.IsProtected(path));
     }
 
-    [Fact]
-    public void BuildManagedMods_AreNotProtected()
+    [Theory]
+    [InlineData("mods/example.jar")]
+    [InlineData("libraries/example.jar")]
+    [InlineData("assets/example")]
+    [InlineData("versions/1.20.1/1.20.1.jar")]
+    public void BuildManagedFiles_AreNotProtected(string path)
     {
-        Assert.False(ClientSyncService.IsProtected("mods/example.jar"));
+        Assert.False(ClientSyncService.IsProtected(path));
     }
 
     [Theory]
