@@ -25,6 +25,7 @@ public partial class AuthWindow : Window
     private readonly UserClient _userClient;
     private readonly ProcessLauncher _processLauncher;
     private readonly ServerListCache _serverCache;
+    private readonly UpdateService _updateService;
     private readonly ILogger<AuthWindow> _logger;
     private readonly ILoggerFactory _loggerFactory;
     private bool _autoLoginInProgress;
@@ -46,6 +47,7 @@ public partial class AuthWindow : Window
         UserClient userClient,
         ProcessLauncher processLauncher,
         ServerListCache serverCache,
+        UpdateService updateService,
         ILoggerFactory loggerFactory)
     {
         InitializeComponent();
@@ -58,9 +60,11 @@ public partial class AuthWindow : Window
         _userClient = userClient;
         _processLauncher = processLauncher;
         _serverCache = serverCache;
+        _updateService = updateService;
         _loggerFactory = loggerFactory;
         _logger = loggerFactory.CreateLogger<AuthWindow>();
 
+        _updateService.StatusChanged += OnUpdateStatusChanged;
         _ = InitAsync();
     }
 
@@ -118,7 +122,7 @@ public partial class AuthWindow : Window
         {
             var secondWindow = new MenuWindow(
                 _contextData, result, _reporter, _installGame, _userClient, _processLauncher, _serverCache,
-                _session, _loggerFactory.CreateLogger<MenuWindow>());
+                _session, _updateService, _loggerFactory.CreateLogger<MenuWindow>());
             secondWindow.Show();
             Close();
         });
@@ -767,6 +771,14 @@ public partial class AuthWindow : Window
         }
     }
 
+    private void OnUpdateStatusChanged(object? sender, LauncherUpdateStatus status)
+    {
+        if (status.State != LauncherUpdateState.Ready)
+            return;
+
+        Dispatcher.UIThread.Post(() => ShowSuccess(status.Message));
+    }
+
     private void SetUIEnabled(bool enabled)
     {
         AuthButton.IsEnabled = enabled;
@@ -797,6 +809,7 @@ public partial class AuthWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _updateService.StatusChanged -= OnUpdateStatusChanged;
         _resendCooldownCts?.Cancel();
         _resendCooldownCts?.Dispose();
         _resendCooldownCts = null;

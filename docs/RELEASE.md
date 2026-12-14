@@ -8,7 +8,7 @@
 | Тег | Конфигурация | API | GitHub Release |
 |---|---|---|---|
 | `v1.2.0` | Release | `https://api.undermine.click/` | обычный релиз |
-| `v1.2.0-debug.1` | Debug | `https://staging.undermine.click/` | Pre-release |
+| `v1.2.0-debug.3` | Debug | `https://staging.undermine.click/` | Pre-release |
 | `v1.2.0-beta.1` | Debug | `https://staging.undermine.click/` | Pre-release |
 | `v1.2.0-dev.1` | Debug | `https://staging.undermine.click/` | Pre-release |
 
@@ -16,15 +16,39 @@ Workflow `.github/workflows/release.yml`:
 
 - определяет конфигурацию по суффиксу `-debug` / `-dev` / `-beta`;
 - берёт содержимое `.env` из GitHub Secret `ENV_FILE` окружения `debug` или
-  `release`;
-- собирает self-contained `win-x64`;
-- собирает Velopack-установщик (`UnderMineDebug` или `UnderMine`);
+  `release` и передаёт его всем платформенным сборкам;
+- собирает матрицу:
+  - Windows x64 — Setup.exe, portable zip и MSI;
+  - Linux x64 — AppImage;
+  - macOS Intel и Apple Silicon — `.pkg` и portable zip;
+- собирает Velopack-пакеты с отдельным каналом для каждой ОС/архитектуры;
 - публикует в релиз файлы с понятными именами:
-  `undermine-launcher-<tag>-setup.exe` и
-  `undermine-launcher-<tag>-portable.zip`;
-- сохраняет служебные файлы Velopack (`RELEASES`, `*.nupkg`, `*.json`) для
-  автообновлений;
+  `undermine-launcher-<tag>-win-x64-setup.exe`,
+  `undermine-launcher-<tag>-win-x64-portable.zip`,
+  `undermine-launcher-<tag>-win-x64-setup.msi`,
+  `undermine-launcher-<tag>-linux-x64.AppImage`,
+  `undermine-launcher-<tag>-osx-*.pkg` и portable zip;
+- сохраняет служебные файлы Velopack (`releases.<channel>.json`, `RELEASES*`,
+  `*.nupkg`, `assets.*.json`) для автообновлений;
 - публикует GitHub Release, для Debug с флагом **Pre-release**.
+
+## Каналы и фоновые обновления
+
+| Платформа | Release | Debug |
+|---|---|---|
+| Windows x64 | `win` | `win-debug` |
+| Linux x64 | `linux-x64` | `linux-x64-debug` |
+| macOS x64 | `osx-x64` | `osx-x64-debug` |
+| macOS arm64 | `osx-arm64` | `osx-arm64-debug` |
+
+Установленный лаунчер помнит свой канал и ищет `releases.<channel>.json` в
+последнем подходящем GitHub Release (`GithubSource`). Debug/beta/dev-сборки
+смотрят pre-release, stable — обычные релизы.
+
+`UpdateService` скачивает обновление в фоне и **не перезапускает лаунчер**. Пакет
+применяется при следующем запуске через `VelopackApp` (auto-apply) либо по
+кнопке «Перезапустить» в боковой панели. Portable zip автоматически не
+обновляется.
 
 ## Защита тегов
 
@@ -72,10 +96,11 @@ Get-Content .env.release -Raw |
   gh secret set ENV_FILE --env release --repo SKUFIKs/undermine-launcher
 ```
 
-`release.yml` записывает секрет в `publish\.env` перед упаковкой. Секрет должен
-содержать только конфигурацию, которая допустима в установщике: он попадает в
-portable zip и Velopack-пакет. Пароли, токены и приватные ключи в `ENV_FILE`
-хранить нельзя.
+`release.yml` записывает секрет в `.env`, передаёт его всем платформенным
+сборкам и копирует в `publish/.env` перед упаковкой. Секрет должен содержать
+только конфигурацию, которая допустима в установщике: он попадает в portable
+zip, AppImage, `.pkg` и Velopack-пакет. Пароли, токены и приватные ключи в
+`ENV_FILE` хранить нельзя.
 
 > GitHub environment policies используют glob-паттерны (`*`, `?`), а не regex.
 > Поэтому `v*` для release — широкая маска; реальное разделение обеспечивает
@@ -153,26 +178,39 @@ Gitleaks использует `.gitleaks.toml`; тестовый фейковы�
 если репозиторий приватный и нет GitHub Code Security, включите вручную
 доступные альтернативы (Gitleaks в CI уже покрывает историю).
 
-## Локальные установщики
+## Локальная упаковка
 
 ```powershell
-.\build-installers.ps1            # Debug + Release
-.\build-installers.ps1 -Target Debug
-.\build-installers.ps1 -Target Release -ReleaseVersion 1.2.0
+.\build-installers.ps1 -Target Debug -DebugVersion 1.2.0-debug.3 -Channel win-debug
+.\build-installers.ps1 -Target Release -ReleaseVersion 1.2.0 -Channel win
 ```
 
-Результаты:
+Скрипт определяет ОС и упаковывает подходящий runtime. Windows дополнительно
+получает MSI-обёртку, Linux — AppImage, macOS — `.pkg` и portable zip.
+
+Примеры результатов:
 
 ```text
-artifacts\debug\releases\UnderMineDebug-win-Setup.exe
+artifacts\debug\releases\UnderMineDebug-win-debug-Setup.exe
+artifacts\debug\releases\UnderMineDebug-win-x64-Setup.msi
 artifacts\release\releases\UnderMine-win-Setup.exe
+artifacts\release\releases\UnderMine-win-x64-Setup.msi
+artifacts\release\releases\*.AppImage
+artifacts\release\releases\*.pkg
 ```
+
+Для macOS/Windows production-релиза обязательно настроить подпись кода и
+нотаризацию; текущие CI-сборки не подписаны.
 
 ## Ручные шаги, которые нельзя безопасно автоматизировать
 
 - **Settings → Collaborators and teams**: разработчикам выдавать `Write`, не `Admin`.
 - **Settings → Environments → release**: проверить required reviewers и добавить
-  production-секреты (сертификат подписи, пароль).
+  production-секреты для подписи Windows и macOS.
+- **Windows**: сертификат Authenticode и пароль (`signtool`), иначе SmartScreen
+  будет предупреждать пользователей.
+- **macOS**: Apple Developer ID Application, Developer ID Installer, notarization
+  credentials; без подписи Gatekeeper заблокирует `.pkg`/обновление.
 - **Settings → Code security**: проверить, что secret scanning/push protection и
   Dependabot включены.
 - При смене владельца/мейнтейнера обновить `.github/CODEOWNERS` и reviewer в

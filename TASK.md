@@ -28,14 +28,14 @@ vpk pack --packId UnderMine --packVersion <ver> --packDir artifacts/win-x64
   - Файлы: `.github/workflows/*` (создать в корне), `UnderMineLauncher.csproj`, `UnderMineLauncher.sln`.
   - Сделать: root-workflow `dotnet publish` под `win-x64`, `osx-x64/arm64`, `linux-x64`; упаковка Velopack (`vpk pack`); публикация артефактов/черновика релиза по тегу `v*`.
   - Готово, когда: пуш тега создаёт устанавливаемые пакеты для 3 ОС без ручных шагов.
-  - **Сделано:** старый workflow удалён; в корне создан `.github/workflows/build-release.yml` (dotnet 9, publish под win/linux/osx, `vpk pack`, upload-artifact). Требуется первый прогон на GitHub-теге для проверки артефактов.
+  - **Сделано:** `.github/workflows/release.yml` собирает матрицу Windows/Linux/macOS, отдельные каналы Velopack, Setup/MSI/AppImage/pkg и общий GitHub Release. Локальный `build-installers.ps1` определяет ОС.
 
-- [ ] **LNCH-02 · P0 · M — Автообновление через Velopack**
+- [x] **LNCH-02 · P0 · M — Автообновление через Velopack**
   - Проблема: `Velopack` подключён, но `UpdateManager` нигде не используется, канала обновлений и UI нет.
-  - Файлы: `Program.cs`, `App.axaml.cs`, `IU/Views/*`.
+  - Файлы: `Program.cs`, `App.axaml.cs`, `IU/Views/*`, `Services/UpdateService.cs`.
   - Сделать: проверка обновлений при старте и из настроек, скачивание/применение, индикатор версии, URL канала в конфиге. Корректно вызывать `VelopackApp.Build().Run()` до инициализации UI.
   - Готово, когда: новая версия обнаруживается и ставится; при недоступном канале приложение работает штатно.
-  - **Отложено по решению:** `UpdateService` и `Update:FeedUrl` удалены; `VelopackApp.Build().Run()` оставлен только для install/uninstall-хуков.
+  - **Сделано:** `UpdateService` проверяет GitHub Releases, скачивает пакет в фоне и оставляет его до следующего запуска; `VelopackApp` с `SetAutoApplyOnStartup(true)` применяет обновление при рестарте. В UI добавлены статус и кнопка «Перезапустить».
 
 - [x] **LNCH-03 · P0 · S — Исправить конфигурацию API**
   - Проблема: `appsettings.json` указывает на `localhost`, `.env` — на `127.0.0.1:9000` (порт MinIO). В `ContextData` свойства `LogApiKey/RegApiKey/...`, а в конфиге ключи `LoginEndpoint/RegisterEndpoint/...` — **биндинг эндпоинтов не работает**.
@@ -165,7 +165,7 @@ vpk pack --packId UnderMine --packVersion <ver> --packDir artifacts/win-x64
 
 - [x] **LNCH-21 · P2 · S — Кроссплатформенная упаковка**
   - Проверить `osx-arm64`, `.app`/`.dmg`, Linux AppImage; иконки/манифест; `app.manifest` только для Windows.
-  - **По решению пока оставлена только Windows-сборка:** release-workflow упрощён до `win-x64`; Linux/macOS-упаковка отложена.
+  - **Сделано:** release-workflow собирает Windows x64, Linux x64, macOS x64/arm64; `build-installers.ps1` определяет ОС, использует PNG/ICNS/ICO и собирает MSI только на Windows. Подпись кода остаётся ручной настройкой окружения.
   - Готово, когда: артефакты запускаются на чистой машине.
 
 - [x] **LNCH-22 · P2 · S — Почистить предупреждения и мёртвый код**

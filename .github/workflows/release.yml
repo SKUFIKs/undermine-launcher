@@ -5,121 +5,291 @@ on:
     tags:
       - 'v*'
 
+concurrency:
+  group: launcher-release-${{ github.ref_name }}
+  cancel-in-progress: false
+
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
-    name: Build ${{ github.ref_name }}
-    runs-on: windows-latest
+  prepare:
+    name: Prepare ${{ github.ref_name }}
+    runs-on: ubuntu-latest
     environment: ${{ (contains(github.ref_name, '-debug') || contains(github.ref_name, '-dev') || contains(github.ref_name, '-beta')) && 'debug' || 'release' }}
-
+    outputs:
+      config: ${{ steps.cfg.outputs.config }}
+      kind: ${{ steps.cfg.outputs.kind }}
+      version: ${{ steps.cfg.outputs.version }}
+      pack_id: ${{ steps.cfg.outputs.pack_id }}
+      prerelease: ${{ steps.cfg.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Determine configuration
+        id: cfg
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#v}"
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+          if [[ "$tag" =~ -(debug|dev|beta) ]]; then
+            config=Debug
+            kind=debug
+            prerelease=true
+            pack_id=UnderMineDebug
+          else
+            config=Release
+            kind=release
+            prerelease=false
+            pack_id=UnderMine
+          fi
+
+          {
+            echo "config=$config"
+            echo "kind=$kind"
+            echo "version=$version"
+            echo "pack_id=$pack_id"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Write .env from GitHub secret
+        env:
+          ENV_FILE: ${{ secrets.ENV_FILE }}
+        shell: bash
+        run: |
+          if [ -z "$ENV_FILE" ]; then
+            echo "ENV_FILE is not configured for the ${{ github.ref_name }} environment." >&2
+            exit 1
+          fi
+          # Normalize CRLF so the same artifact works on Windows, Linux and macOS.
+          printf '%s' "$ENV_FILE" | tr -d '\r' > .env
+
+      - name: Upload environment file
+        uses: actions/upload-artifact@v7
+        with:
+          name: env-file
+          path: .env
+          retention-days: 1
+
+  build:
+    name: Build ${{ matrix.name }}
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+            platform: win
+            rid: win-x64
+            channel: win
+          - name: Linux x64
+            os: ubuntu-latest
+            platform: linux
+            rid: linux-x64
+            channel: linux-x64
+          - name: macOS arm64
+            os: macos-15
+            platform: osx
+            rid: osx-arm64
+            channel: osx-arm64
+          - name: macOS x64
+            os: macos-15-intel
+            platform: osx
+            rid: osx-x64
+            channel: osx-x64
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '9.0.x'
 
-      - name: Determine configuration
-        id: cfg
+      - name: Download environment file
+        uses: actions/download-artifact@v8
+        with:
+          name: env-file
+          path: .
+
+      - name: Install Velopack CLI (Windows)
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $tag = $env:GITHUB_REF_NAME
-          $version = $tag.TrimStart('v')
+          dotnet tool install --global vpk
+          $tools = Join-Path $env:USERPROFILE '.dotnet\tools'
+          $tools | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
-          if ($tag -match '-(debug|dev|beta)') {
-            $config = 'Debug'
-            $prerelease = 'true'
-            $packId = 'UnderMineDebug'
+      - name: Install Velopack CLI (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          dotnet tool install --global vpk
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+      - name: Build Windows packages
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $config = '${{ needs.prepare.outputs.config }}'
+          $kind = '${{ needs.prepare.outputs.kind }}'
+          $version = '${{ needs.prepare.outputs.version }}'
+          $channel = '${{ matrix.channel }}'
+          if ($kind -eq 'debug') { $channel = "$channel-debug" }
+
+          if ($config -eq 'Debug') {
+            & .\build-installers.ps1 -Target Debug -DebugVersion $version -DebugEnvFile '.env' -Channel $channel
           } else {
-            $config = 'Release'
-            $prerelease = 'false'
-            $packId = 'UnderMine'
+            & .\build-installers.ps1 -Target Release -ReleaseVersion $version -ReleaseEnvFile '.env' -Channel $channel
           }
-
-          @"
-          config=$config
-          prerelease=$prerelease
-          pack_id=$packId
-          version=$version
-          "@ | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-
-      - name: Publish launcher
-        shell: pwsh
-        run: |
-          dotnet publish UnderMineLauncher/UnderMineLauncher.csproj `
-            -c ${{ steps.cfg.outputs.config }} `
-            -r win-x64 `
-            --self-contained true `
-            -p:Version=${{ steps.cfg.outputs.version }} `
-            -o publish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          # appsettings.json is no longer used by the launcher.
-          if (Test-Path publish\appsettings.json) {
-            Remove-Item publish\appsettings.json -Force
+          $releaseDir = "artifacts/$($config.ToLowerInvariant())/releases"
+          $stage = 'release-assets'
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+
+          Get-ChildItem $releaseDir -Filter '*.nupkg' | Copy-Item -Destination $stage
+          Get-ChildItem $releaseDir -Filter '*.json' | Copy-Item -Destination $stage
+          Get-ChildItem $releaseDir -Filter 'RELEASES*' | Copy-Item -Destination $stage
+
+          $setup = Get-ChildItem $releaseDir -Filter '*Setup.exe' | Select-Object -First 1
+          $portable = Get-ChildItem $releaseDir -Filter '*Portable.zip' | Select-Object -First 1
+          $msi = Get-ChildItem $releaseDir -Filter '*.msi' | Select-Object -First 1
+          if (-not $setup -or -not $portable -or -not $msi) {
+            throw "Windows build did not produce Setup.exe, Portable.zip and MSI in $releaseDir."
           }
 
-      - name: Write .env from GitHub secret
-        shell: pwsh
-        env:
-          ENV_FILE: ${{ secrets.ENV_FILE }}
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:ENV_FILE)) {
-            throw "ENV_FILE is not configured for the ${{ github.ref_name }} environment."
-          }
-          [IO.File]::WriteAllText('publish\.env', $env:ENV_FILE, [Text.UTF8Encoding]::new($false))
-
-      - name: Install Velopack CLI
-        shell: pwsh
-        run: |
-          if (-not (Get-Command vpk -ErrorAction SilentlyContinue)) {
-            dotnet tool install --global vpk
-            $tools = Join-Path $env:USERPROFILE '.dotnet\tools'
-            $env:PATH = "$tools;$env:PATH"
-          }
-
-      - name: Package with Velopack
-        shell: pwsh
-        run: |
-          if (-not (Test-Path publish\.env)) {
-            throw "publish\.env is missing; the installer would not know the API URL."
-          }
-
-          vpk pack `
-            --packId ${{ steps.cfg.outputs.pack_id }} `
-            --packVersion ${{ steps.cfg.outputs.version }} `
-            --packDir publish `
-            --mainExe UnderMineLauncher.exe `
-            --outputDir Releases
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Prepare release assets
-        shell: pwsh
-        run: |
           $tag = $env:GITHUB_REF_NAME
-          $packId = '${{ steps.cfg.outputs.pack_id }}'
-          $setup = "Releases\$packId-win-Setup.exe"
-          $portable = "Releases\$packId-win-Portable.zip"
+          Copy-Item $setup.FullName "$stage\undermine-launcher-$tag-win-x64-setup.exe"
+          Copy-Item $portable.FullName "$stage\undermine-launcher-$tag-win-x64-portable.zip"
+          Copy-Item $msi.FullName "$stage\undermine-launcher-$tag-win-x64-setup.msi"
 
-          if (-not (Test-Path $setup)) { throw "Missing installer: $setup" }
-          if (-not (Test-Path $portable)) { throw "Missing portable package: $portable" }
+      - name: Build Linux packages
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          config='${{ needs.prepare.outputs.config }}'
+          kind='${{ needs.prepare.outputs.kind }}'
+          version='${{ needs.prepare.outputs.version }}'
+          pack_id='${{ needs.prepare.outputs.pack_id }}'
+          channel='${{ matrix.channel }}'
+          if [ "$kind" = 'debug' ]; then channel="$channel-debug"; fi
 
-          New-Item -ItemType Directory -Path release-assets -Force | Out-Null
-          Copy-Item $setup "release-assets\undermine-launcher-$tag-setup.exe"
-          Copy-Item $portable "release-assets\undermine-launcher-$tag-portable.zip"
-          Copy-Item Releases\RELEASES release-assets\
-          Copy-Item Releases\*.nupkg release-assets\
-          Copy-Item Releases\*.json release-assets\
+          # appimagetool needs FUSE on Ubuntu.
+          sudo apt-get update
+          sudo apt-get install -y libfuse2t64 || sudo apt-get install -y libfuse2 || true
+
+          dotnet publish UnderMineLauncher/UnderMineLauncher.csproj \
+            -c "$config" \
+            -r '${{ matrix.rid }}' \
+            --self-contained true \
+            -p:Version="$version" \
+            -o publish
+          cp .env publish/.env
+          rm -f publish/appsettings.json
+
+          vpk pack \
+            --packId "$pack_id" \
+            --packVersion "$version" \
+            --packDir publish \
+            --packTitle 'UnderMine Launcher' \
+            --packAuthors UnderMine \
+            --runtime '${{ matrix.rid }}' \
+            --channel "$channel" \
+            --icon UnderMineLauncher/256x256.png \
+            --outputDir Releases
+
+          mkdir -p release-assets
+          cp Releases/*.nupkg Releases/*.json release-assets/
+          shopt -s nullglob
+          cp Releases/RELEASES* release-assets/ || true
+
+          appimage="$(find Releases -maxdepth 1 -name '*.AppImage' -print -quit)"
+          test -n "$appimage"
+          cp "$appimage" "release-assets/undermine-launcher-${GITHUB_REF_NAME}-linux-x64.AppImage"
+
+      - name: Build macOS packages
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          config='${{ needs.prepare.outputs.config }}'
+          kind='${{ needs.prepare.outputs.kind }}'
+          version='${{ needs.prepare.outputs.version }}'
+          pack_id='${{ needs.prepare.outputs.pack_id }}'
+          channel='${{ matrix.channel }}'
+          if [ "$kind" = 'debug' ]; then channel="$channel-debug"; fi
+
+          dotnet publish UnderMineLauncher/UnderMineLauncher.csproj \
+            -c "$config" \
+            -r '${{ matrix.rid }}' \
+            --self-contained true \
+            -p:Version="$version" \
+            -o publish
+          cp .env publish/.env
+          rm -f publish/appsettings.json
+
+          vpk pack \
+            --packId "$pack_id" \
+            --packVersion "$version" \
+            --packDir publish \
+            --packTitle 'UnderMine Launcher' \
+            --packAuthors UnderMine \
+            --runtime '${{ matrix.rid }}' \
+            --channel "$channel" \
+            --icon UnderMineLauncher/AppIcon.icns \
+            --outputDir Releases
+
+          mkdir -p release-assets
+          cp Releases/*.nupkg Releases/*.json release-assets/
+          shopt -s nullglob
+          cp Releases/RELEASES* release-assets/ || true
+
+          pkg="$(find Releases -maxdepth 1 -name '*.pkg' -print -quit)"
+          archive="$(find Releases -maxdepth 1 -name '*.zip' -print -quit)"
+          test -n "$pkg"
+          test -n "$archive"
+          cp "$pkg" "release-assets/undermine-launcher-${GITHUB_REF_NAME}-${{ matrix.rid }}-setup.pkg"
+          cp "$archive" "release-assets/undermine-launcher-${GITHUB_REF_NAME}-${{ matrix.rid }}-portable.zip"
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.rid }}
+          path: release-assets
+          retention-days: 3
+
+  publish:
+    name: Publish GitHub Release
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify update feeds
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -la release-assets
+          test -n "$(find release-assets -name 'releases.*.json' -print -quit)"
+          test -n "$(find release-assets -name '*.nupkg' -print -quit)"
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: UnderMine Launcher ${{ github.ref_name }}
           tag_name: ${{ github.ref_name }}
-          prerelease: ${{ steps.cfg.outputs.prerelease == 'true' }}
+          prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             release-assets/*

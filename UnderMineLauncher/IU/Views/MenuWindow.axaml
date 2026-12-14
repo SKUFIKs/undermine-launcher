@@ -95,6 +95,18 @@
                             </Button>
 
                             <Label x:Name="Version" Classes="CaptionText" Padding="0" Margin="0,4,0,0" />
+
+                            <TextBlock x:Name="UpdateStatusText"
+                                       Classes="CaptionText"
+                                       TextWrapping="Wrap"
+                                       IsVisible="False" />
+
+                            <Button x:Name="ApplyUpdateButton"
+                                    Content="Перезапустить"
+                                    Classes="Secondary"
+                                    Padding="8,0"
+                                    IsVisible="False"
+                                    Click="ApplyUpdateButton_OnClick" />
                         </StackPanel>
                     </Grid>
 
