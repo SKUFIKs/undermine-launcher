@@ -62,4 +62,24 @@ public class PruneProtectionTests
     {
         Assert.False(ClientSyncService.IsProtected("mods/example.jar"));
     }
+
+    [Theory]
+    [InlineData("config/fzzy_config/keybinds.toml")]
+    [InlineData("config/defaultoptions/keybindings.txt")]
+    [InlineData("config/do_a_barrel_roll-client.json")]
+    [InlineData("config\\fzzy_config\\keybinds.toml")]
+    public void PlayerConfigs_AreDownloadOnce(string path)
+    {
+        Assert.True(ClientSyncService.IsUserConfigPath(path));
+    }
+
+    [Theory]
+    [InlineData("mods/example.jar")]
+    [InlineData("shaderpacks/custom.zip")]
+    [InlineData("options.txt")]
+    [InlineData("defaultconfigs/example.toml")]
+    public void NonConfigFiles_AreNotTreatedAsUserConfigs(string path)
+    {
+        Assert.False(ClientSyncService.IsUserConfigPath(path));
+    }
 }
