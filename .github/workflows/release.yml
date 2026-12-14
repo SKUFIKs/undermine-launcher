@@ -83,6 +83,7 @@ jobs:
         with:
           name: env-file
           path: .env
+          include-hidden-files: true
           retention-days: 1
 
   build:
