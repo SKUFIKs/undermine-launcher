@@ -175,7 +175,24 @@ namespace UnderMine.Core.Game
                     }
                 }
 
-                // 9. Build and launch the process.
+                // 9. FancyMenu can replace the Minecraft window title with a custom string. Builds
+                //    like Tfcraft already ship the modpack name there; for instances without one,
+                //    use the server display name so the window identifies the server/build.
+                var titleOutcome = WindowTitleSettings.Apply(instancePath, serverDisplayName);
+                switch (titleOutcome)
+                {
+                    case WindowTitleOutcome.Applied:
+                        _logger.LogInformation("Set FancyMenu window title to {Title}", serverDisplayName);
+                        break;
+                    case WindowTitleOutcome.PreservedExistingTitle:
+                        _logger.LogInformation("Keeping existing FancyMenu window title in {InstancePath}", instancePath);
+                        break;
+                    case WindowTitleOutcome.Failed:
+                        _logger.LogWarning("Could not update FancyMenu window title in {InstancePath}", instancePath);
+                        break;
+                }
+
+                // 10. Build and launch the process.
                 await _reporter.ReportAsync("launch", 0.5, "Launching Minecraft...");
                 var deviceId = _systemService.Scan().deviceId;
                 var startInfo = _processLauncher.BuildProcess(

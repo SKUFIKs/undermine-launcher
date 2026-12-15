@@ -146,6 +146,13 @@ vpk pack --packId UnderMine --packVersion <ver> --packDir artifacts/win-x64
   - Готово, когда: падение оставляет понятный след и не закрывает лаунчер молча.
   - **Сделано:** Avalonia обновлена до 11.3.10 — используется `Dispatcher.UnhandledException`, поэтому ошибки UI-обработчиков (включая `async void`) перехватываются и не убивают процесс. Открывается полноценное окно `CrashWindow`: краткое описание, путь к отчёту, технические детали, кнопки «Скопировать», «Открыть папку», «Продолжить», «Закрыть приложение». Отчёт `crash-<дата>.log` пишется в `%AppData%/UnderMine/logs`. Для фатальных `AppDomain.UnhandledException` и ошибок старта остаётся нативное окно как fallback. `TaskScheduler.UnobservedTaskException` логируется без диалога. Отправка на API не добавлялась (только локальный отчёт); добавлены тесты `CrashReporterTests`.
 
+- [x] **LNCH-24 · P1 · S — Имя сервера в заголовке окна игры**
+  - Проблема: сборка Tfcraft задаёт `custom_window_title` в FancyMenu, а UnderMine Create — нет, поэтому окно игры безымянное.
+  - Файлы: `Core/Game/WindowTitleSettings.cs`, `Core/Game/InstallGame.cs`.
+  - Сделать: перед запуском подставлять имя сервера в `config/fancymenu/options.txt`, не затирая уже заданный заголовок и остальные настройки.
+  - Готово, когда: UnderMine Create получает в заголовке `UnderMine Create`, Tfcraft сохраняет `TerraFirmaGreg-Modern`.
+  - **Сделано:** добавлен `WindowTitleSettings.Apply`; вызывается после `servers.dat` и до запуска процесса. Заполняет только пустой/отсутствующий `custom_window_title`, сохраняет CRLF/LF, остальные строки и существующий заголовок; санитизирует переводы строк и длину. Добавлены тесты `WindowTitleSettingsTests` (10 шт.).
+
 ---
 
 ## P2 — Тесты, документация, полировка
