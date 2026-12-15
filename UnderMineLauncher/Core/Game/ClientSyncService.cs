@@ -29,6 +29,8 @@ namespace UnderMine.Core.Game
         private const int MaxRetries = 3;
         private const int MaxParallelDownloads = 10;
         private const int MaxParallelBundleDownloads = 4;
+        private const int MaxParallelLocalChecks = 8;
+        private const int FileHashBufferSize = 64 * 1024;
         private const double LocalCheckProgressEnd = 0.25;
         private const double DownloadProgressEnd = 0.98;
 
@@ -42,7 +44,9 @@ namespace UnderMine.Core.Game
             // (FORCE_SYNC), but unknown files in these folders must not be pruned.
             "config", "defaultconfigs", "shaderpacks", "resourcepacks",
             // Provisioned by the launcher itself, not part of the build manifest.
-            "natives", "runtime"
+            "natives", "runtime",
+            // Launcher-owned sync state (hash cache, future metadata).
+            ".undermine"
         };
 
         private static readonly HashSet<string> ProtectedFiles = new(StringComparer.OrdinalIgnoreCase)
@@ -61,6 +65,16 @@ namespace UnderMine.Core.Game
         private static readonly HashSet<string> BuildManagedRoots = new(StringComparer.OrdinalIgnoreCase)
         {
             "libraries", "assets", "versions", "mods", "natives", "runtime"
+        };
+
+        /// <summary>
+        /// Build-managed roots that can actually be pruned. ProtectedRoots (natives/runtime)
+        /// and all unknown/player directories are skipped so prune does not walk huge trees
+        /// such as kubejs/, saves/ or xaero/.
+        /// </summary>
+        private static readonly string[] PrunableRoots =
+        {
+            "libraries", "assets", "versions", "mods"
         };
 
         /// <summary>
@@ -96,19 +110,11 @@ namespace UnderMine.Core.Game
             ReportProgress(0, "Checking local files...");
 
             Directory.CreateDirectory(gameDir);
+            var hashCache = SyncHashCache.Load(gameDir, _logger);
 
-            // Remove leftovers from an interrupted previous sync.
-            try
-            {
-                foreach (var staleTemp in Directory.EnumerateFiles(gameDir, "*.tmp", SearchOption.AllDirectories))
-                {
-                    try { File.Delete(staleTemp); } catch { /* ignored */ }
-                }
-            }
-            catch
-            {
-                // Best effort.
-            }
+            // Stale *.tmp files are overwritten by the next download and obsolete ones under
+            // build-managed roots are removed by prune, so there is no need to walk the whole
+            // instance (saves, kubejs, xaero, ...) on every launch.
 
             // Cheap preflight: the total manifest size is an upper bound (already-present files
             // are not subtracted), but it catches the common "disk is almost full" case early.
@@ -135,49 +141,117 @@ namespace UnderMine.Core.Game
             var filesToDownload = new List<ManifestFile>();
             var filesToPrune = new List<string>();
 
-            // Phase 1: Compare local files with manifest. Hashing thousands of files can
-            // take a while, so report progress instead of leaving the bar at the initial 7%.
+            // Phase 1: Compare local files with manifest. Hashing thousands of tiny files can
+            // take a long time, so run checks in parallel, reuse the per-instance hash cache
+            // when size/mtime are unchanged, and report progress while working.
             var totalFilesToCheck = manifest.Files.Count;
             var checkedFiles = 0;
+            var cacheHits = 0;
+            var hashedFiles = 0;
+            var needsDownloadFlags = new bool[totalFilesToCheck];
+            var localCheckStopwatch = Stopwatch.StartNew();
 
-            foreach (var file in manifest.Files)
+            await Task.Run(() =>
             {
-                ct.ThrowIfCancellationRequested();
-
-                var localPath = PathSafety.ResolveUnderRoot(gameDir, file.Path);
-                var needsDownload = true;
-
-                if (file.Policy == SyncPolicy.Preserve || IsUserConfigPath(file.Path))
+                var parallelOptions = new ParallelOptions
                 {
-                    // PRESERVE / user config: never delete, never overwrite; only restore
-                    // when missing. The local check also keeps cached old manifests from
-                    // resetting keybindings after the API policy was corrected.
-                    needsDownload = !File.Exists(localPath);
-                }
-                else if (file.Policy == SyncPolicy.DownloadOnce)
-                {
-                    // DOWNLOAD_ONCE: download only if missing.
-                    needsDownload = !File.Exists(localPath);
-                }
-                else if (File.Exists(localPath))
-                {
-                    needsDownload = await NeedsDownloadAsync(localPath, file, ct);
-                }
+                    CancellationToken = ct,
+                    MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, MaxParallelLocalChecks)
+                };
 
-                if (needsDownload)
-                    filesToDownload.Add(file);
-
-                checkedFiles++;
-                if (checkedFiles % 100 == 0 || checkedFiles == totalFilesToCheck)
+                Parallel.For(0, totalFilesToCheck, parallelOptions, i =>
                 {
-                    var fraction = totalFilesToCheck == 0
-                        ? LocalCheckProgressEnd
-                        : LocalCheckProgressEnd * checkedFiles / totalFilesToCheck;
-                    ReportProgress(
-                        fraction,
-                        $"Checking local files {checkedFiles}/{totalFilesToCheck}...");
-                }
+                    var file = manifest.Files[i];
+                    var localPath = PathSafety.ResolveUnderRoot(gameDir, file.Path);
+                    var needsDownload = true;
+
+                    if (file.Policy == SyncPolicy.Preserve ||
+                        IsUserConfigPath(file.Path) ||
+                        file.Policy == SyncPolicy.DownloadOnce)
+                    {
+                        // PRESERVE / user config / DOWNLOAD_ONCE: never delete, never overwrite;
+                        // only restore when missing. The local check also keeps cached old manifests
+                        // from resetting keybindings after the API policy was corrected.
+                        needsDownload = !File.Exists(localPath);
+                    }
+                    else
+                    {
+                        var info = new FileInfo(localPath);
+                        // Populate size/mtime from a single metadata read instead of doing a
+                        // separate stat for Exists, Length and LastWriteTimeUtc.
+                        info.Refresh();
+                        if (!info.Exists)
+                        {
+                            needsDownload = true;
+                        }
+                        else if (info.Length != file.Size)
+                        {
+                            // Fast check: size mismatch.
+                            needsDownload = true;
+                        }
+                        else if (string.IsNullOrEmpty(file.Sha256))
+                        {
+                            // Empty hash (older manifests): trust the size match.
+                            needsDownload = false;
+                        }
+                        else
+                        {
+                            var lastWriteUtcTicks = info.LastWriteTimeUtc.Ticks;
+                            if (hashCache.IsUpToDate(file.Path, info.Length, lastWriteUtcTicks, file.Sha256))
+                            {
+                                Interlocked.Increment(ref cacheHits);
+                                needsDownload = false;
+                            }
+                            else
+                            {
+                                var localHash = ComputeSha256(localPath);
+                                Interlocked.Increment(ref hashedFiles);
+                                needsDownload = !string.Equals(
+                                    localHash,
+                                    file.Sha256,
+                                    StringComparison.OrdinalIgnoreCase);
+
+                                if (!needsDownload)
+                                {
+                                    hashCache.Set(
+                                        file.Path,
+                                        info.Length,
+                                        lastWriteUtcTicks,
+                                        localHash);
+                                }
+                            }
+                        }
+                    }
+
+                    needsDownloadFlags[i] = needsDownload;
+
+                    var current = Interlocked.Increment(ref checkedFiles);
+                    if (current % 100 == 0 || current == totalFilesToCheck)
+                    {
+                        var fraction = totalFilesToCheck == 0
+                            ? LocalCheckProgressEnd
+                            : LocalCheckProgressEnd * current / totalFilesToCheck;
+                        ReportProgress(
+                            fraction,
+                            $"Checking local files {current}/{totalFilesToCheck}...");
+                    }
+                });
+            }, ct);
+
+            for (var i = 0; i < needsDownloadFlags.Length; i++)
+            {
+                if (needsDownloadFlags[i])
+                    filesToDownload.Add(manifest.Files[i]);
             }
+
+            localCheckStopwatch.Stop();
+            _logger.LogInformation(
+                "Local check finished in {ElapsedMs}ms: checked {Checked}, to download {ToDownload}, cache hits {CacheHits}, hashed {Hashed}",
+                localCheckStopwatch.ElapsedMilliseconds,
+                totalFilesToCheck,
+                filesToDownload.Count,
+                cacheHits,
+                hashedFiles);
 
             if (totalFilesToCheck == 0)
                 ReportProgress(LocalCheckProgressEnd, "Checking local files...");
@@ -186,19 +260,38 @@ namespace UnderMine.Core.Game
                     LocalCheckProgressEnd,
                     $"Local check complete: {checkedFiles}/{totalFilesToCheck}");
 
-            // Phase 2: Determine which local files to prune. Files that are not in the manifest
-            // and not protected (user data / provisioned runtime) are removed.
+            // Phase 2: Determine which local files to prune. Only build-managed roots can
+            // contain obsolete build files; walking the whole instance would touch huge user
+            // trees (saves, kubejs, xaero, fancymenu_data, tacz) just to skip them later.
             var manifestPaths = manifest.Files.Select(f => f.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var pruneScanStopwatch = Stopwatch.StartNew();
 
-            foreach (var localFile in Directory.EnumerateFiles(gameDir, "*", SearchOption.AllDirectories))
+            foreach (var rootName in PrunableRoots)
             {
-                ct.ThrowIfCancellationRequested();
+                var rootPath = Path.Combine(gameDir, rootName);
+                if (!Directory.Exists(rootPath))
+                    continue;
 
-                var relative = Path.GetRelativePath(gameDir, localFile).Replace('\\', '/');
-                if (manifestPaths.Contains(relative)) continue;
-                if (IsProtected(relative)) continue;
+                foreach (var localFile in Directory.EnumerateFiles(rootPath, "*", SearchOption.AllDirectories))
+                {
+                    ct.ThrowIfCancellationRequested();
 
-                filesToPrune.Add(relative);
+                    var relative = rootName + "/" +
+                        Path.GetRelativePath(rootPath, localFile).Replace('\\', '/');
+                    if (manifestPaths.Contains(relative)) continue;
+                    if (IsProtected(relative)) continue;
+
+                    filesToPrune.Add(relative);
+                }
+            }
+
+            pruneScanStopwatch.Stop();
+            if (filesToPrune.Count > 0)
+            {
+                _logger.LogInformation(
+                    "Prune scan finished in {ElapsedMs}ms: {Count} obsolete file(s)",
+                    pruneScanStopwatch.ElapsedMilliseconds,
+                    filesToPrune.Count);
             }
 
             // Phase 3: Download missing/changed files. Small files that the API grouped into
@@ -229,13 +322,37 @@ namespace UnderMine.Core.Game
                 ReportProgress(DownloadProgressEnd, "All files up to date.");
             }
 
+            // Record hashes of freshly downloaded files so the next launch does not have to
+            // read and hash them again.
+            foreach (var file in filesToDownload)
+            {
+                if (string.IsNullOrEmpty(file.Sha256))
+                    continue;
+
+                try
+                {
+                    var localPath = PathSafety.ResolveUnderRoot(gameDir, file.Path);
+                    var info = new FileInfo(localPath);
+                    if (info.Exists && info.Length == file.Size)
+                        hashCache.Set(file.Path, info.Length, info.LastWriteTimeUtc.Ticks, file.Sha256);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _logger.LogDebug(ex, "Could not cache hash for {Path}", file.Path);
+                }
+            }
+
             // Phase 4: Prune obsolete files
             if (filesToPrune.Count > 0)
             {
                 _logger.LogInformation("Pruning {Count} obsolete file(s)", filesToPrune.Count);
                 ReportProgress(DownloadProgressEnd, $"Removing obsolete files: {filesToPrune.Count}...");
                 PruneFiles(filesToPrune, gameDir, ct);
+                foreach (var file in filesToPrune)
+                    hashCache.Remove(file);
             }
+
+            hashCache.Save(gameDir, _logger);
 
             stopwatch.Stop();
 
@@ -273,24 +390,6 @@ namespace UnderMine.Core.Game
             var segments = relativePath.Replace('\\', '/')
                 .Split('/', StringSplitOptions.RemoveEmptyEntries);
             return segments.Length > 0 && UserConfigRoots.Contains(segments[0]);
-        }
-
-        /// <summary>
-        /// Checks if a local file needs to be downloaded by comparing size and hash.
-        /// Uses fast-check (size first, then hash only if size matches).
-        /// </summary>
-        private static async Task<bool> NeedsDownloadAsync(string localPath, ManifestFile file, CancellationToken ct)
-        {
-            var fileInfo = new FileInfo(localPath);
-
-            // Fast check: size mismatch.
-            if (fileInfo.Length != file.Size) return true;
-
-            // Empty hash (older manifests): trust the size match.
-            if (string.IsNullOrEmpty(file.Sha256)) return false;
-
-            var localHash = await ComputeSha256Async(localPath, ct);
-            return !string.Equals(localHash, file.Sha256, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>
@@ -708,7 +807,13 @@ namespace UnderMine.Core.Game
         /// </summary>
         private void PruneFiles(IEnumerable<string> files, string gameDir, CancellationToken ct)
         {
-            foreach (var file in files)
+            var fileList = files as ICollection<string> ?? files.ToList();
+            var gameRoot = Path.GetFullPath(gameDir).TrimEnd(
+                Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var gameRootWithSeparator = gameRoot + Path.DirectorySeparatorChar;
+            var candidateDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var file in fileList)
             {
                 ct.ThrowIfCancellationRequested();
 
@@ -719,29 +824,39 @@ namespace UnderMine.Core.Game
                     {
                         File.Delete(localPath);
                         _logger.LogDebug("Pruned: {File}", file);
+
+                        var dir = Path.GetDirectoryName(localPath);
+                        if (!string.IsNullOrEmpty(dir) &&
+                            dir.StartsWith(gameRootWithSeparator, StringComparison.OrdinalIgnoreCase))
+                        {
+                            candidateDirs.Add(dir);
+                        }
                     }
                 }
                 catch (Exception ex)
                 {
                     _logger.LogWarning(ex, "Failed to prune file: {File}", file);
                 }
+            }
 
-                // Clean up directories that became empty (never above the game root).
-                var dir = Path.GetDirectoryName(localPath);
-                while (!string.IsNullOrEmpty(dir) && dir.StartsWith(gameDir, StringComparison.OrdinalIgnoreCase) &&
-                       !string.Equals(dir, gameDir, StringComparison.OrdinalIgnoreCase))
+            // Clean up directories that became empty (never above the game root). Walking once
+            // per unique directory (deepest first) avoids checking the same parents for every
+            // pruned file.
+            foreach (var startDir in candidateDirs.OrderByDescending(d =>
+                         d.Count(c => c == Path.DirectorySeparatorChar || c == Path.AltDirectorySeparatorChar)))
+            {
+                var dir = startDir;
+                while (!string.IsNullOrEmpty(dir) &&
+                       !string.Equals(dir, gameRoot, StringComparison.OrdinalIgnoreCase) &&
+                       dir.StartsWith(gameRootWithSeparator, StringComparison.OrdinalIgnoreCase))
                 {
                     try
                     {
-                        if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any())
-                        {
-                            Directory.Delete(dir);
-                            _logger.LogDebug("Removed empty directory: {Dir}", dir);
-                        }
-                        else
-                        {
+                        if (!Directory.Exists(dir) || Directory.EnumerateFileSystemEntries(dir).Any())
                             break;
-                        }
+
+                        Directory.Delete(dir);
+                        _logger.LogDebug("Removed empty directory: {Dir}", dir);
                     }
                     catch
                     {
@@ -752,7 +867,7 @@ namespace UnderMine.Core.Game
                 }
             }
 
-            _reporter.Log($"Removed obsolete files: {files.Count()}");
+            _reporter.Log($"Removed obsolete files: {fileList.Count}");
         }
 
         /// <summary>
@@ -770,12 +885,38 @@ namespace UnderMine.Core.Game
         }
 
         /// <summary>
-        /// Computes SHA-256 hash of a file.
+        /// Computes SHA-256 of a file synchronously. Used by the parallel local check where
+        /// avoiding per-file async state machines matters for thousands of small files.
+        /// </summary>
+        private static string ComputeSha256(string filePath)
+        {
+            using var stream = new FileStream(
+                filePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                FileHashBufferSize,
+                FileOptions.SequentialScan);
+            var hash = SHA256.HashData(stream);
+            return Convert.ToHexString(hash).ToLowerInvariant();
+        }
+
+        /// <summary>
+        /// Computes SHA-256 hash of a downloaded/chunk file without blocking the caller thread.
         /// </summary>
         private static async Task<string> ComputeSha256Async(string filePath, CancellationToken ct)
         {
             using var sha = SHA256.Create();
-            await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            await using var stream = new FileStream(
+                filePath,
+                new FileStreamOptions
+                {
+                    Mode = FileMode.Open,
+                    Access = FileAccess.Read,
+                    Share = FileShare.Read,
+                    BufferSize = FileHashBufferSize,
+                    Options = FileOptions.Asynchronous | FileOptions.SequentialScan
+                });
             var hash = await sha.ComputeHashAsync(stream, ct);
             return Convert.ToHexString(hash).ToLowerInvariant();
         }
