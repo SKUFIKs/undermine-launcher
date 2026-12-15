@@ -72,6 +72,12 @@ public class PruneProtectionTests
         Assert.False(ClientSyncService.IsProtected(path));
     }
 
+    [Fact]
+    public void LauncherSyncCache_IsProtectedFromPruning()
+    {
+        Assert.True(ClientSyncService.IsProtected(SyncHashCache.RelativePath));
+    }
+
     [Theory]
     [InlineData("config/fzzy_config/keybinds.toml")]
     [InlineData("config/defaultoptions/keybindings.txt")]
