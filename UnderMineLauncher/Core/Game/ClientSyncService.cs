@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -22,13 +23,26 @@ namespace UnderMine.Core.Game
     {
         // A large sync (tens of thousands of files / hundreds of MB) must not be aborted by the
         // API client's 30s timeout, so downloads use a dedicated client (cancellation instead).
-        private static readonly HttpClient DownloadClient = new() { Timeout = Timeout.InfiniteTimeSpan };
+        private static readonly HttpClient DownloadClient = CreateDownloadClient();
+
+        private static HttpClient CreateDownloadClient()
+        {
+            var handler = new SocketsHttpHandler
+            {
+                // .NET's default is unlimited, but make the pool explicit so parallel
+                // downloads are never accidentally serialized by a small connection limit.
+                MaxConnectionsPerServer = 64,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+            };
+            return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        }
 
         private readonly ProgressService _reporter;
         private readonly ILogger<ClientSyncService> _logger;
         private const int MaxRetries = 3;
-        private const int MaxParallelDownloads = 10;
-        private const int MaxParallelBundleDownloads = 4;
+        private const int MaxParallelDownloads = 16;
+        private const int MaxParallelBundleDownloads = 6;
+        private const int MaxParallelBundleExtract = 4;
         private const int MaxParallelLocalChecks = 8;
         private const int FileHashBufferSize = 64 * 1024;
         private const double LocalCheckProgressEnd = 0.25;
@@ -464,65 +478,64 @@ namespace UnderMine.Core.Game
 
             _reporter.Log($"Downloading chunks: {bundles.Count} ({FormatBytes(totalBytes)})...");
 
-            using var semaphore = new SemaphoreSlim(MaxParallelBundleDownloads);
-            var tasks = bundles.Select(async work =>
+            var parallelOptions = new ParallelOptions
             {
-                await semaphore.WaitAsync(ct);
+                CancellationToken = ct,
+                MaxDegreeOfParallelism = MaxParallelBundleDownloads
+            };
+
+            await Parallel.ForEachAsync(bundles, parallelOptions, async (work, token) =>
+            {
                 try
                 {
-                    try
-                    {
-                        await DownloadAndExtractBundleAsync(work.Bundle, work.Files, gameDir, ct);
-                        Interlocked.Add(ref completedFiles, work.Files.Count);
-                        Interlocked.Add(ref completedBytes, Math.Max(0, work.Bundle.Size));
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogWarning(ex,
-                            "Chunk {BundleId} failed; falling back to individual files",
-                            work.Bundle.Id);
-
-                        foreach (var file in work.Files)
-                        {
-                            ct.ThrowIfCancellationRequested();
-                            await DownloadFileWithRetryAsync(file, gameDir, ct);
-                            Interlocked.Increment(ref completedFiles);
-                            Interlocked.Add(ref completedBytes, Math.Max(0, file.Size));
-                        }
-                    }
-
-                    var nowTicks = Environment.TickCount64;
-                    var lastProgress = Interlocked.Read(ref lastProgressTicks);
-                    if (nowTicks - lastProgress >= 500 &&
-                        Interlocked.CompareExchange(ref lastProgressTicks, nowTicks, lastProgress) == lastProgress)
-                    {
-                        var filesSnapshot = Volatile.Read(ref completedFiles);
-                        var bytesSnapshot = Interlocked.Read(ref completedBytes);
-                        var elapsedSeconds = Math.Max(0.001, stopwatch.Elapsed.TotalSeconds);
-                        var speed = FormatSpeed(bytesSnapshot / elapsedSeconds);
-                        var fraction = totalFiles == 0
-                            ? progressEnd
-                            : progressStart + (progressEnd - progressStart) * ((double)filesSnapshot / totalFiles);
-                        _ = _reporter.ReportAsync(
-                            "sync",
-                            fraction,
-                            $"Downloading chunks: {filesSnapshot}/{totalFiles}");
-                        _reporter.Log(
-                            $"Downloaded chunks: {FormatBytes(bytesSnapshot)} / {FormatBytes(totalBytes)} at {speed}",
-                            "PROGRESS");
-                    }
+                    await DownloadAndExtractBundleAsync(work.Bundle, work.Files, gameDir, token);
+                    Interlocked.Add(ref completedFiles, work.Files.Count);
+                    Interlocked.Add(ref completedBytes, Math.Max(0, work.Bundle.Size));
                 }
-                finally
+                catch (OperationCanceledException)
                 {
-                    semaphore.Release();
+                    throw;
                 }
-            }).ToList();
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex,
+                        "Chunk {BundleId} failed; falling back to individual files",
+                        work.Bundle.Id);
 
-            await Task.WhenAll(tasks);
+                    var fallbackOptions = new ParallelOptions
+                    {
+                        CancellationToken = token,
+                        MaxDegreeOfParallelism = Math.Max(2, MaxParallelDownloads / 2)
+                    };
+                    await Parallel.ForEachAsync(work.Files, fallbackOptions, async (file, fallbackToken) =>
+                    {
+                        await DownloadFileWithRetryAsync(file, gameDir, fallbackToken);
+                        Interlocked.Increment(ref completedFiles);
+                        Interlocked.Add(ref completedBytes, Math.Max(0, file.Size));
+                    });
+                }
+
+                var nowTicks = Environment.TickCount64;
+                var lastProgress = Interlocked.Read(ref lastProgressTicks);
+                if (nowTicks - lastProgress >= 500 &&
+                    Interlocked.CompareExchange(ref lastProgressTicks, nowTicks, lastProgress) == lastProgress)
+                {
+                    var filesSnapshot = Volatile.Read(ref completedFiles);
+                    var bytesSnapshot = Interlocked.Read(ref completedBytes);
+                    var elapsedSeconds = Math.Max(0.001, stopwatch.Elapsed.TotalSeconds);
+                    var speed = FormatSpeed(bytesSnapshot / elapsedSeconds);
+                    var fraction = totalFiles == 0
+                        ? progressEnd
+                        : progressStart + (progressEnd - progressStart) * ((double)filesSnapshot / totalFiles);
+                    _ = _reporter.ReportAsync(
+                        "sync",
+                        fraction,
+                        $"Downloading chunks: {filesSnapshot}/{totalFiles}");
+                    _reporter.Log(
+                        $"Downloaded chunks: {FormatBytes(bytesSnapshot)} / {FormatBytes(totalBytes)} at {speed}",
+                        "PROGRESS");
+                }
+            });
 
             var elapsed = Math.Max(0.001, stopwatch.Elapsed.TotalSeconds);
             _reporter.Log(
@@ -541,59 +554,107 @@ namespace UnderMine.Core.Game
             {
                 await DownloadBundleWithRetryAsync(bundle, tempZip, ct);
 
-                using var archive = ZipFile.OpenRead(tempZip);
-                foreach (var file in files)
+                var workerCount = Math.Min(MaxParallelBundleExtract, Math.Max(1, files.Count));
+                if (workerCount == 1)
                 {
-                    ct.ThrowIfCancellationRequested();
-
-                    var entryName = string.IsNullOrWhiteSpace(file.BundleEntry)
-                        ? file.Path
-                        : file.BundleEntry;
-                    var entry = archive.GetEntry(entryName)
-                                ?? throw new InvalidDataException(
-                                    $"Chunk {bundle.Id} does not contain {entryName}.");
-
-                    if (entry.Length != file.Size)
+                    using var archive = ZipFile.OpenRead(tempZip);
+                    for (var i = 0; i < files.Count; i++)
                     {
-                        throw new InvalidDataException(
-                            $"Chunk {bundle.Id} entry {entryName} has size {entry.Length}, expected {file.Size}.");
+                        ct.ThrowIfCancellationRequested();
+                        await ExtractBundleEntryAsync(bundle, archive, files[i], gameDir, ct);
                     }
+                    return;
+                }
 
-                    var localPath = PathSafety.ResolveUnderRoot(gameDir, file.Path);
-                    var tempPath = localPath + ".tmp";
-                    Directory.CreateDirectory(Path.GetDirectoryName(localPath)!);
-
-                    try
+                // ZipArchive is not thread-safe, so each extraction worker opens its own
+                // read-only view of the downloaded archive and processes its slice of entries.
+                using var extractionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var workers = new List<Task>(workerCount);
+                for (var worker = 0; worker < workerCount; worker++)
+                {
+                    var startIndex = worker;
+                    workers.Add(Task.Run(async () =>
                     {
-                        await using (var entryStream = entry.Open())
-                        await using (var output = new FileStream(
-                                         tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+                        using var archive = ZipFile.OpenRead(tempZip);
+                        for (var i = startIndex; i < files.Count; i += workerCount)
                         {
-                            await entryStream.CopyToAsync(output, 81920, ct);
+                            extractionCts.Token.ThrowIfCancellationRequested();
+                            await ExtractBundleEntryAsync(
+                                bundle,
+                                archive,
+                                files[i],
+                                gameDir,
+                                extractionCts.Token);
                         }
+                    }, extractionCts.Token));
+                }
 
-                        if (!string.IsNullOrEmpty(file.Sha256))
-                        {
-                            var hash = await ComputeSha256Async(tempPath, ct);
-                            if (!string.Equals(hash, file.Sha256, StringComparison.OrdinalIgnoreCase))
-                            {
-                                throw new InvalidDataException(
-                                    $"Chunk {bundle.Id} entry {entryName} failed hash validation.");
-                            }
-                        }
-
-                        File.Move(tempPath, localPath, overwrite: true);
-                    }
-                    catch
+                var remaining = new List<Task>(workers);
+                try
+                {
+                    while (remaining.Count > 0)
                     {
-                        try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
-                        throw;
+                        var finished = await Task.WhenAny(remaining);
+                        remaining.Remove(finished);
+                        await finished;
                     }
+                }
+                catch
+                {
+                    await extractionCts.CancelAsync();
+                    try { await Task.WhenAll(workers); } catch { /* observe remaining workers */ }
+                    throw;
                 }
             }
             finally
             {
                 try { if (File.Exists(tempZip)) File.Delete(tempZip); } catch { }
+            }
+        }
+
+        private async Task ExtractBundleEntryAsync(
+            ManifestBundle bundle,
+            ZipArchive archive,
+            ManifestFile file,
+            string gameDir,
+            CancellationToken ct)
+        {
+            var entryName = string.IsNullOrWhiteSpace(file.BundleEntry)
+                ? file.Path
+                : file.BundleEntry;
+            var entry = archive.GetEntry(entryName)
+                        ?? throw new InvalidDataException(
+                            $"Chunk {bundle.Id} does not contain {entryName}.");
+
+            if (entry.Length != file.Size)
+            {
+                throw new InvalidDataException(
+                    $"Chunk {bundle.Id} entry {entryName} has size {entry.Length}, expected {file.Size}.");
+            }
+
+            var localPath = PathSafety.ResolveUnderRoot(gameDir, file.Path);
+            var tempPath = localPath + ".tmp";
+            Directory.CreateDirectory(Path.GetDirectoryName(localPath)!);
+
+            try
+            {
+                await using (var entryStream = entry.Open())
+                {
+                    var hash = await CopyStreamWithSha256Async(entryStream, tempPath, ct);
+                    if (!string.IsNullOrEmpty(file.Sha256) &&
+                        !string.Equals(hash, file.Sha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new InvalidDataException(
+                            $"Chunk {bundle.Id} entry {entryName} failed hash validation.");
+                    }
+                }
+
+                File.Move(tempPath, localPath, overwrite: true);
+            }
+            catch
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                throw;
             }
         }
 
@@ -610,32 +671,25 @@ namespace UnderMine.Core.Game
                         bundle.Url, HttpCompletionOption.ResponseHeadersRead, ct);
                     response.EnsureSuccessStatusCode();
 
-                    await using (var content = await response.Content.ReadAsStreamAsync(ct))
-                    await using (var output = new FileStream(
-                                     tempZip, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
-                    {
-                        await content.CopyToAsync(output, 81920, ct);
-                    }
+                    await using var content = await response.Content.ReadAsStreamAsync(ct);
+                    var downloadedHash = await CopyStreamWithSha256Async(content, tempZip, ct);
 
-                    if (!string.IsNullOrEmpty(bundle.Sha256))
+                    if (!string.IsNullOrEmpty(bundle.Sha256) &&
+                        !string.Equals(downloadedHash, bundle.Sha256, StringComparison.OrdinalIgnoreCase))
                     {
-                        var hash = await ComputeSha256Async(tempZip, ct);
-                        if (!string.Equals(hash, bundle.Sha256, StringComparison.OrdinalIgnoreCase))
+                        _logger.LogWarning(
+                            "Chunk hash mismatch for {BundleId} (attempt {Attempt}/{MaxRetries})",
+                            bundle.Id, attempt, MaxRetries);
+                        File.Delete(tempZip);
+
+                        if (attempt < MaxRetries)
                         {
-                            _logger.LogWarning(
-                                "Chunk hash mismatch for {BundleId} (attempt {Attempt}/{MaxRetries})",
-                                bundle.Id, attempt, MaxRetries);
-                            File.Delete(tempZip);
-
-                            if (attempt < MaxRetries)
-                            {
-                                await Task.Delay(TimeSpan.FromSeconds(Math.Pow(2, attempt)), ct);
-                                continue;
-                            }
-
-                            throw new InvalidOperationException(
-                                $"Chunk validation failed for {bundle.Id} after {MaxRetries} attempts.");
+                            await Task.Delay(TimeSpan.FromSeconds(Math.Pow(2, attempt)), ct);
+                            continue;
                         }
+
+                        throw new InvalidOperationException(
+                            $"Chunk validation failed for {bundle.Id} after {MaxRetries} attempts.");
                     }
 
                     return;
@@ -668,7 +722,6 @@ namespace UnderMine.Core.Game
             double progressStart = 0,
             double progressEnd = 1)
         {
-            using var semaphore = new SemaphoreSlim(MaxParallelDownloads);
             var completed = 0;
             var total = files.Count;
             var totalBytes = files.Sum(f => f.Size);
@@ -680,58 +733,54 @@ namespace UnderMine.Core.Game
 
             _reporter.Log($"Downloading files: {total} ({FormatBytes(totalBytes)})...");
 
-            var tasks = files.Select(async file =>
+            var parallelOptions = new ParallelOptions
             {
-                await semaphore.WaitAsync(ct);
-                try
+                CancellationToken = ct,
+                MaxDegreeOfParallelism = MaxParallelDownloads
+            };
+
+            await Parallel.ForEachAsync(files, parallelOptions, async (file, token) =>
+            {
+                await DownloadFileWithRetryAsync(file, gameDir, token);
+                var current = Interlocked.Increment(ref completed);
+                Interlocked.Add(ref completedBytes, file.Size);
+
+                if (current % 25 == 0 || current == total)
+                    _logger.LogInformation("Synced {Current}/{Total} files", current, total);
+
+                var nowTicks = Environment.TickCount64;
+
+                // Throttle to two updates per second and take the snapshot after winning
+                // the throttle, so a late thread cannot report an older count and make
+                // the progress bar jump backwards.
+                var lastProgress = Interlocked.Read(ref lastProgressTicks);
+                if (nowTicks - lastProgress >= 500 &&
+                    Interlocked.CompareExchange(ref lastProgressTicks, nowTicks, lastProgress) == lastProgress)
                 {
-                    await DownloadFileWithRetryAsync(file, gameDir, ct);
-                    var current = Interlocked.Increment(ref completed);
-                    Interlocked.Add(ref completedBytes, file.Size);
-
-                    if (current % 25 == 0 || current == total)
-                        _logger.LogInformation("Synced {Current}/{Total} files", current, total);
-
-                    var nowTicks = Environment.TickCount64;
-
-                    // Throttle to two updates per second and take the snapshot after winning
-                    // the throttle, so a late thread cannot report an older count and make
-                    // the progress bar jump backwards.
-                    var lastProgress = Interlocked.Read(ref lastProgressTicks);
-                    if (nowTicks - lastProgress >= 500 &&
-                        Interlocked.CompareExchange(ref lastProgressTicks, nowTicks, lastProgress) == lastProgress)
-                    {
-                        var progressSnapshot = Volatile.Read(ref completed);
-                        var fraction = progressStart + (progressEnd - progressStart) * ((double)progressSnapshot / total);
-                        _ = _reporter.ReportAsync("sync", fraction, $"Downloading {progressSnapshot}/{total}");
-                    }
-
-                    // One speed line per second is enough for the bottom status line and
-                    // keeps the UI from flickering under a burst of completed files.
-                    // The displayed value is the average speed for the whole download.
-                    var previousTicks = Interlocked.Read(ref lastSpeedLogTicks);
-                    if (nowTicks - previousTicks >= 1000 &&
-                        Interlocked.CompareExchange(ref lastSpeedLogTicks, nowTicks, previousTicks) == previousTicks)
-                    {
-                        var completedSnapshot = Volatile.Read(ref completed);
-                        var bytesSnapshot = Interlocked.Read(ref completedBytes);
-                        var elapsedSeconds = stopwatch.Elapsed.TotalSeconds;
-                        var averageSpeed = elapsedSeconds > 0
-                            ? FormatSpeed(bytesSnapshot / elapsedSeconds)
-                            : "…";
-
-                        _reporter.Log(
-                            $"Downloaded {completedSnapshot}/{total} ({FormatBytes(bytesSnapshot)}) · {averageSpeed}",
-                            "PROGRESS");
-                    }
+                    var progressSnapshot = Volatile.Read(ref completed);
+                    var fraction = progressStart + (progressEnd - progressStart) * ((double)progressSnapshot / total);
+                    _ = _reporter.ReportAsync("sync", fraction, $"Downloading {progressSnapshot}/{total}");
                 }
-                finally
+
+                // One speed line per second is enough for the bottom status line and
+                // keeps the UI from flickering under a burst of completed files.
+                // The displayed value is the average speed for the whole download.
+                var previousTicks = Interlocked.Read(ref lastSpeedLogTicks);
+                if (nowTicks - previousTicks >= 1000 &&
+                    Interlocked.CompareExchange(ref lastSpeedLogTicks, nowTicks, previousTicks) == previousTicks)
                 {
-                    semaphore.Release();
-                }
-            }).ToList();
+                    var completedSnapshot = Volatile.Read(ref completed);
+                    var bytesSnapshot = Interlocked.Read(ref completedBytes);
+                    var elapsedSeconds = stopwatch.Elapsed.TotalSeconds;
+                    var averageSpeed = elapsedSeconds > 0
+                        ? FormatSpeed(bytesSnapshot / elapsedSeconds)
+                        : "…";
 
-            await Task.WhenAll(tasks);
+                    _reporter.Log(
+                        $"Downloaded {completedSnapshot}/{total} ({FormatBytes(bytesSnapshot)}) · {averageSpeed}",
+                        "PROGRESS");
+                }
+            });
 
             var totalSeconds = stopwatch.Elapsed.TotalSeconds;
             var averageSpeed = totalSeconds > 0 ? totalBytes / totalSeconds : 0;
@@ -756,29 +805,23 @@ namespace UnderMine.Core.Game
                     using var response = await DownloadClient.GetAsync(file.Url, HttpCompletionOption.ResponseHeadersRead, ct);
                     response.EnsureSuccessStatusCode();
 
-                    await using (var contentStream = await response.Content.ReadAsStreamAsync(ct))
-                    await using (var fileStream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
-                    {
-                        await contentStream.CopyToAsync(fileStream, 81920, ct);
-                    }
+                    await using var contentStream = await response.Content.ReadAsStreamAsync(ct);
+                    var downloadedHash = await CopyStreamWithSha256Async(contentStream, tempPath, ct);
 
-                    if (!string.IsNullOrEmpty(file.Sha256))
+                    if (!string.IsNullOrEmpty(file.Sha256) &&
+                        !string.Equals(downloadedHash, file.Sha256, StringComparison.OrdinalIgnoreCase))
                     {
-                        var downloadedHash = await ComputeSha256Async(tempPath, ct);
-                        if (!string.Equals(downloadedHash, file.Sha256, StringComparison.OrdinalIgnoreCase))
+                        _logger.LogWarning("Hash mismatch for {Path} (attempt {Attempt}/{MaxRetries})",
+                            file.Path, attempt, MaxRetries);
+                        File.Delete(tempPath);
+
+                        if (attempt < MaxRetries)
                         {
-                            _logger.LogWarning("Hash mismatch for {Path} (attempt {Attempt}/{MaxRetries})",
-                                file.Path, attempt, MaxRetries);
-                            File.Delete(tempPath);
-
-                            if (attempt < MaxRetries)
-                            {
-                                await Task.Delay(TimeSpan.FromSeconds(Math.Pow(2, attempt)), ct);
-                                continue;
-                            }
-
-                            throw new InvalidOperationException($"Hash validation failed for {file.Path} after {MaxRetries} attempts");
+                            await Task.Delay(TimeSpan.FromSeconds(Math.Pow(2, attempt)), ct);
+                            continue;
                         }
+
+                        throw new InvalidOperationException($"Hash validation failed for {file.Path} after {MaxRetries} attempts");
                     }
 
                     File.Move(tempPath, localPath, overwrite: true);
@@ -902,23 +945,42 @@ namespace UnderMine.Core.Game
         }
 
         /// <summary>
-        /// Computes SHA-256 hash of a downloaded/chunk file without blocking the caller thread.
+        /// Copies a response or archive entry straight to disk while computing SHA-256 in one
+        /// pass. Avoids reading every downloaded/chunk file back from disk for validation.
         /// </summary>
-        private static async Task<string> ComputeSha256Async(string filePath, CancellationToken ct)
+        private static async Task<string> CopyStreamWithSha256Async(
+            Stream source,
+            string destinationPath,
+            CancellationToken ct)
         {
-            using var sha = SHA256.Create();
-            await using var stream = new FileStream(
-                filePath,
-                new FileStreamOptions
+            var buffer = ArrayPool<byte>.Shared.Rent(81920);
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            try
+            {
+                await using var output = new FileStream(
+                    destinationPath,
+                    FileMode.Create,
+                    FileAccess.Write,
+                    FileShare.None,
+                    81920,
+                    useAsync: true);
+
+                while (true)
                 {
-                    Mode = FileMode.Open,
-                    Access = FileAccess.Read,
-                    Share = FileShare.Read,
-                    BufferSize = FileHashBufferSize,
-                    Options = FileOptions.Asynchronous | FileOptions.SequentialScan
-                });
-            var hash = await sha.ComputeHashAsync(stream, ct);
-            return Convert.ToHexString(hash).ToLowerInvariant();
+                    var read = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), ct);
+                    if (read == 0)
+                        break;
+
+                    hash.AppendData(buffer, 0, read);
+                    await output.WriteAsync(buffer.AsMemory(0, read), ct);
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+
+            return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
         }
 
         /// <summary>

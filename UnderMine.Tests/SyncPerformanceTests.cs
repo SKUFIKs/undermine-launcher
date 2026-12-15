@@ -2,8 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using UnderMine.Core.Game;
@@ -89,6 +92,119 @@ namespace UnderMine.Tests
                 new FileInfo(Path.Combine(_gameDir, "kubejs", "scripts", "s000.js")).Length,
                 new FileInfo(Path.Combine(_gameDir, "kubejs", "scripts", "s000.js")).LastWriteTimeUtc.Ticks,
                 manifest.Files[1].Sha256));
+        }
+
+        [Fact]
+        public async Task SyncAsync_DownloadsIndividualFilesInParallel()
+        {
+            const int fileCount = 6;
+            const string content = "parallel download payload";
+            var bytes = Encoding.UTF8.GetBytes(content);
+            var sha = Sha256Hex(bytes);
+
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            using var serverCts = new CancellationTokenSource();
+
+            var active = 0;
+            var maxActive = 0;
+            var served = 0;
+            var syncRoot = new object();
+
+            var serverTask = Task.Run(async () =>
+            {
+                var connections = new List<Task>();
+                try
+                {
+                    while (!serverCts.IsCancellationRequested)
+                    {
+                        var client = await listener.AcceptTcpClientAsync(serverCts.Token);
+                        connections.Add(Task.Run(async () =>
+                        {
+                            using (client)
+                            await using (var stream = client.GetStream())
+                            {
+                                var buffer = new byte[4096];
+                                var requestRead = await stream.ReadAsync(buffer, serverCts.Token);
+                                Assert.True(requestRead > 0);
+
+                                var nowActive = Interlocked.Increment(ref active);
+                                lock (syncRoot)
+                                {
+                                    if (nowActive > maxActive) maxActive = nowActive;
+                                }
+
+                                try
+                                {
+                                    await Task.Delay(150, serverCts.Token);
+                                    var header = Encoding.ASCII.GetBytes(
+                                        $"HTTP/1.1 200 OK\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n");
+                                    await stream.WriteAsync(header, serverCts.Token);
+                                    await stream.WriteAsync(bytes, serverCts.Token);
+                                    await stream.FlushAsync(serverCts.Token);
+                                    Interlocked.Increment(ref served);
+                                }
+                                finally
+                                {
+                                    Interlocked.Decrement(ref active);
+                                }
+                            }
+                        }));
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    // Test finished.
+                }
+
+                try { await Task.WhenAll(connections); } catch { /* server shutdown */ }
+            });
+
+            try
+            {
+                var baseUrl = $"http://127.0.0.1:{port}";
+                var manifest = new BuildManifest
+                {
+                    BuildId = "parallel",
+                    DisplayName = "Parallel"
+                };
+
+                for (var i = 0; i < fileCount; i++)
+                {
+                    manifest.Files.Add(new ManifestFile
+                    {
+                        Path = $"mods/parallel-{i}.jar",
+                        Size = bytes.Length,
+                        Sha256 = sha,
+                        Policy = SyncPolicy.ForceSync,
+                        Url = $"{baseUrl}/parallel-{i}.jar"
+                    });
+                }
+
+                using var reporter = new ProgressService(NullLogger<ProgressService>.Instance);
+                var service = new ClientSyncService(reporter, NullLogger<ClientSyncService>.Instance);
+
+                var result = await service.SyncAsync(manifest, _gameDir);
+
+                Assert.True(result.Success);
+                Assert.Equal(fileCount, result.DownloadedFiles);
+                Assert.Equal(fileCount, served);
+                Assert.True(maxActive >= 2, $"Expected parallel downloads, max concurrent was {maxActive}.");
+
+                for (var i = 0; i < fileCount; i++)
+                {
+                    Assert.Equal(
+                        content,
+                        await File.ReadAllTextAsync(Path.Combine(_gameDir, "mods", $"parallel-{i}.jar")));
+                }
+            }
+            finally
+            {
+                serverCts.Cancel();
+                listener.Stop();
+                try { await serverTask; } catch { /* server shutdown */ }
+            }
         }
 
         [Fact]
