@@ -60,7 +60,7 @@
                             </StackPanel>
 
                             <CheckBox x:Name="SaveUserBox"
-                                      Content="Запомнить меня"
+                                      Content="Запомнить логин"
                                       Checked="SaveUserBox_OnChecked"
                                       Unchecked="SaveUserBox_OnChecked" />
 

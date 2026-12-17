@@ -43,6 +43,48 @@ public class PathSafetyTests
         Assert.Throws<ArgumentException>(() => PathSafety.ResolveUnderRoot(_root, ""));
         Assert.Throws<ArgumentException>(() => PathSafety.ResolveUnderRoot(_root, "   "));
     }
+
+    [Fact]
+    public void RootEquality_IsRejected()
+    {
+        Assert.Throws<InvalidOperationException>(() => PathSafety.ResolveUnderRoot(_root, "."));
+        Assert.Throws<InvalidOperationException>(() => PathSafety.ResolveUnderRoot(_root, "mods/.."));
+    }
+
+    [Theory]
+    [InlineData("..", "server")]
+    [InlineData(".", "server")]
+    [InlineData("...", "server")]
+    [InlineData(".. ", "server")]
+    [InlineData("CON", "_CON")]
+    [InlineData("COM1", "_COM1")]
+    [InlineData("My Server. ", "My Server")]
+    [InlineData("My:Server", "My_Server")]
+    public void SanitizeFolderName_ReturnsSafeSingleSegment(string input, string expected)
+    {
+        Assert.Equal(expected, PathSafety.SanitizeFolderName(input));
+    }
+
+    [Fact]
+    public void ResolveChildUnderRoot_AcceptsSingleChild()
+    {
+        var resolved = PathSafety.ResolveChildUnderRoot(_root, "MyServer");
+
+        Assert.Equal(Path.Combine(Path.GetFullPath(_root), "MyServer"), resolved);
+    }
+
+    [Theory]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData("../evil")]
+    [InlineData("sub/evil")]
+    [InlineData("sub\\evil")]
+    [InlineData("C:\\evil")]
+    public void ResolveChildUnderRoot_RejectsTraversalAndSeparators(string child)
+    {
+        Assert.Throws<InvalidOperationException>(
+            () => PathSafety.ResolveChildUnderRoot(_root, child));
+    }
 }
 
 public class PruneProtectionTests

@@ -17,6 +17,7 @@ namespace UnderMine.Tests
             Assert.False(string.IsNullOrWhiteSpace(cd.TelegramResendEndpoint));
             Assert.False(string.IsNullOrWhiteSpace(cd.ServerListEndpoint));
             Assert.False(string.IsNullOrWhiteSpace(cd.ServerStatusEndpoint));
+            Assert.False(string.IsNullOrWhiteSpace(cd.ServerAssertionEndpoint));
             Assert.False(string.IsNullOrWhiteSpace(cd.JavaRuntimeEndpoint));
         }
     }

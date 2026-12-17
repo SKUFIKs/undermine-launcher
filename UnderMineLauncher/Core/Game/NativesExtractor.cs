@@ -44,10 +44,20 @@ namespace UnderMine.Core.Game
                     {
                         // Directories have an empty Name; signatures/descriptors are useless.
                         if (string.IsNullOrEmpty(entry.Name)) continue;
-                        if (entry.FullName.StartsWith("META-INF/", StringComparison.OrdinalIgnoreCase)) continue;
+                        var normalizedFullName = entry.FullName.Replace('\\', '/');
+                        if (normalizedFullName.StartsWith("META-INF/", StringComparison.OrdinalIgnoreCase)) continue;
 
                         // Flatten: java.library.path / System.loadLibrary look the file up by name.
-                        var target = Path.Combine(nativesDir, entry.Name);
+                        if (!TryGetSafeNativeFileName(normalizedFullName, out var fileName))
+                        {
+                            logger.LogWarning(
+                                "Skipping unsafe native archive entry {Entry} in {Jar}",
+                                entry.FullName,
+                                relative);
+                            continue;
+                        }
+
+                        var target = PathSafety.ResolveUnderRoot(nativesDir, fileName);
                         entry.ExtractToFile(target, overwrite: true);
                         extracted++;
                     }
@@ -99,5 +109,62 @@ namespace UnderMine.Core.Game
         /// <summary>True for any natives jar, regardless of platform.</summary>
         public static bool IsNativeJar(string fileName)
             => fileName.Contains("-natives-", StringComparison.OrdinalIgnoreCase);
+
+        private static bool TryGetSafeNativeFileName(string normalizedFullName, out string fileName)
+        {
+            fileName = string.Empty;
+
+            if (string.IsNullOrWhiteSpace(normalizedFullName) ||
+                normalizedFullName.StartsWith('/') ||
+                normalizedFullName.EndsWith('/'))
+            {
+                return false;
+            }
+
+            var segments = normalizedFullName.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length == 0)
+                return false;
+
+            foreach (var segment in segments)
+            {
+                if (segment is "." or ".." || segment.Contains(':'))
+                    return false;
+
+                foreach (var ch in segment)
+                {
+                    if (char.IsControl(ch))
+                        return false;
+                }
+            }
+
+            var candidate = segments[^1];
+            if (string.IsNullOrWhiteSpace(candidate) ||
+                candidate.EndsWith(".", StringComparison.Ordinal) ||
+                char.IsWhiteSpace(candidate[^1]))
+            {
+                return false;
+            }
+
+            if (candidate.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                IsReservedWindowsDeviceName(candidate))
+            {
+                return false;
+            }
+
+            fileName = candidate;
+            return true;
+        }
+
+        private static bool IsReservedWindowsDeviceName(string name)
+        {
+            var baseName = name.Split('.')[0].ToUpperInvariant();
+            if (baseName is "CON" or "PRN" or "AUX" or "NUL")
+                return true;
+
+            return baseName.Length == 4 &&
+                   (baseName.StartsWith("COM", StringComparison.Ordinal) ||
+                    baseName.StartsWith("LPT", StringComparison.Ordinal)) &&
+                   baseName[3] is >= '1' and <= '9';
+        }
     }
 }

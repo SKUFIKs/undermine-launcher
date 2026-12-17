@@ -6,7 +6,8 @@
     Requires an authenticated `gh` CLI with admin access to the repository.
 
     The script is idempotent:
-      - creates/updates the `release-tags` tag ruleset (no deletion/update of v* tags);
+      - creates/updates the `release-tags` tag ruleset (creation, deletion and update
+        of v* tags restricted to the release reviewer);
       - sets default GITHUB_TOKEN workflow permissions to read-only and disables
         "Allow GitHub Actions to create and approve pull requests";
       - creates `debug` and `release` environments;
@@ -70,7 +71,7 @@ function Get-GhJson {
 Write-Host "Configuring $Repo..." -ForegroundColor Cyan
 
 # ---------------------------------------------------------------------------
-# 1. Tag ruleset: protect released tags from deletion/update.
+# 1. Tag ruleset: restrict creation, deletion and update of released tags.
 # ---------------------------------------------------------------------------
 $rulesets = @(Get-GhJson -Path "repos/$Repo/rulesets")
 $tagRuleset = $rulesets | Where-Object { $_.target -eq 'tag' -and $_.name -eq 'release-tags' } | Select-Object -First 1
@@ -85,7 +86,15 @@ $tagRulesetBody = @{
             exclude = @()
         }
     }
+    bypass_actors = @(
+        @{
+            actor_id    = $ReleaseReviewerId
+            actor_type  = 'User'
+            bypass_mode = 'always'
+        }
+    )
     rules       = @(
+        @{ type = 'creation' },
         @{ type = 'deletion' },
         @{ type = 'update' }
     )

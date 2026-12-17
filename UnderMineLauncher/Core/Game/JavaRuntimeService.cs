@@ -27,8 +27,8 @@ namespace UnderMine.Core.Game
     /// </summary>
     public class JavaRuntimeService
     {
-        // Archive downloads are tens of megabytes; the default HttpClient timeout would abort
-        // them. Cancellation is controlled by the caller instead.
+        // Archive downloads are tens of megabytes; use a finite overall timeout while
+        // still allowing the caller to cancel immediately.
         private static readonly HttpClient ApiClient = CreateApiClient();
         private static readonly ConcurrentDictionary<string, int> VersionCache =
             new(StringComparer.OrdinalIgnoreCase);
@@ -330,13 +330,6 @@ namespace UnderMine.Core.Game
                 await DownloadArchiveAsync(descriptor, authToken, archivePath, ct);
 
                 await _reporter.ReportAsync("java", 0.9, "Verifying Java archive...");
-                var actualSize = new FileInfo(archivePath).Length;
-                if (descriptor.SizeBytes > 0 && actualSize != descriptor.SizeBytes)
-                {
-                    throw new InvalidOperationException(
-                        $"Java archive size mismatch: expected {descriptor.SizeBytes}, got {actualSize}.");
-                }
-
                 var actualHash = await ComputeSha256Async(archivePath, ct);
                 if (!string.Equals(actualHash, descriptor.Sha256, StringComparison.OrdinalIgnoreCase))
                 {
@@ -421,7 +414,9 @@ namespace UnderMine.Core.Game
                 !string.Equals(descriptor.Os, os, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(descriptor.Arch, arch, StringComparison.OrdinalIgnoreCase) ||
                 string.IsNullOrWhiteSpace(descriptor.FileName) ||
-                string.IsNullOrWhiteSpace(descriptor.DownloadUrl))
+                string.IsNullOrWhiteSpace(descriptor.DownloadUrl) ||
+                descriptor.SizeBytes <= 0 ||
+                !IsValidSha256(descriptor.Sha256))
             {
                 throw new InvalidOperationException("The API returned an invalid Java runtime descriptor.");
             }
@@ -444,7 +439,7 @@ namespace UnderMine.Core.Game
             if (!response.IsSuccessStatusCode)
                 throw await CreateApiErrorAsync(response, ct);
 
-            var total = response.Content.Headers.ContentLength ?? descriptor.SizeBytes;
+            var total = descriptor.SizeBytes;
             await using var source = await response.Content.ReadAsStreamAsync(ct);
             await using var target = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
 
@@ -454,8 +449,14 @@ namespace UnderMine.Core.Game
 
             while ((read = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), ct)) > 0)
             {
-                await target.WriteAsync(buffer.AsMemory(0, read), ct);
                 readTotal += read;
+                if (readTotal > descriptor.SizeBytes)
+                {
+                    throw new InvalidDataException(
+                        $"Java archive exceeded the declared size of {descriptor.SizeBytes} bytes.");
+                }
+
+                await target.WriteAsync(buffer.AsMemory(0, read), ct);
 
                 if (total > 0)
                 {
@@ -464,6 +465,12 @@ namespace UnderMine.Core.Game
                         Math.Clamp((double)readTotal / total * 0.85, 0, 0.85),
                         $"Downloading Java {FormatMb(readTotal)}/{FormatMb(total)}");
                 }
+            }
+
+            if (readTotal != descriptor.SizeBytes)
+            {
+                throw new InvalidDataException(
+                    $"Java archive size mismatch: expected {descriptor.SizeBytes} bytes, got {readTotal}.");
             }
         }
 
@@ -516,9 +523,14 @@ namespace UnderMine.Core.Game
 
         private static string FormatMb(long bytes) => $"{bytes / 1048576.0:0.0} MB";
 
+        private static bool IsValidSha256(string? value)
+            => !string.IsNullOrWhiteSpace(value) &&
+               value.Length == 64 &&
+               value.All(char.IsAsciiHexDigit);
+
         private static HttpClient CreateApiClient()
         {
-            var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+            var client = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
             var version = string.IsNullOrWhiteSpace(ThisAssembly.Git.BaseTag)
                 ? "dev"
                 : ThisAssembly.Git.BaseTag;

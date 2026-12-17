@@ -24,55 +24,71 @@ permissions:
   contents: read
 
 jobs:
-  prepare:
-    name: Prepare ${{ inputs.tag || github.ref_name }}
+  classify:
+    name: Validate release tag
     runs-on: ubuntu-latest
-    environment: ${{ (contains(inputs.tag || github.ref_name, '-debug') || contains(inputs.tag || github.ref_name, '-dev') || contains(inputs.tag || github.ref_name, '-beta')) && 'debug' || 'release' }}
     outputs:
       tag: ${{ steps.cfg.outputs.tag }}
       config: ${{ steps.cfg.outputs.config }}
       kind: ${{ steps.cfg.outputs.kind }}
+      environment: ${{ steps.cfg.outputs.environment }}
       version: ${{ steps.cfg.outputs.version }}
       pack_id: ${{ steps.cfg.outputs.pack_id }}
       prerelease: ${{ steps.cfg.outputs.prerelease }}
     steps:
-      - name: Determine configuration
+      - name: Validate and classify tag
         id: cfg
         shell: bash
         env:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
+          set -euo pipefail
           tag="${RELEASE_TAG}"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(debug|dev|beta)(\.[0-9]+)?)?$ ]]; then
+            printf 'Invalid release tag. Expected vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-(debug|dev|beta)[.N] with lowercase markers.\n' >&2
+            exit 1
+          fi
+
           version="${tag#v}"
 
-          if [[ "$tag" =~ -(debug|dev|beta) ]]; then
+          if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-(debug|dev|beta)(\.[0-9]+)?$ ]]; then
             config=Debug
             kind=debug
+            environment=debug
             prerelease=true
             pack_id=UnderMineDebug
           else
             config=Release
             kind=release
+            environment=release
             prerelease=false
             pack_id=UnderMine
           fi
 
           {
-            echo "tag=$tag"
-            echo "config=$config"
-            echo "kind=$kind"
-            echo "version=$version"
-            echo "pack_id=$pack_id"
-            echo "prerelease=$prerelease"
+            printf 'tag=%s\n' "$tag"
+            printf 'config=%s\n' "$config"
+            printf 'kind=%s\n' "$kind"
+            printf 'environment=%s\n' "$environment"
+            printf 'version=%s\n' "$version"
+            printf 'pack_id=%s\n' "$pack_id"
+            printf 'prerelease=%s\n' "$prerelease"
           } >> "$GITHUB_OUTPUT"
 
+  prepare:
+    name: Prepare ${{ needs.classify.outputs.tag }}
+    needs: classify
+    runs-on: ubuntu-latest
+    environment: ${{ needs.classify.outputs.environment }}
+    steps:
       - name: Write .env from GitHub secret
         env:
           ENV_FILE: ${{ secrets.ENV_FILE }}
+          TARGET_TAG: ${{ needs.classify.outputs.tag }}
         shell: bash
         run: |
           if [ -z "$ENV_FILE" ]; then
-            echo "ENV_FILE is not configured for the ${{ github.ref_name }} environment." >&2
+            printf 'ENV_FILE is not configured for the %s environment.\n' "$TARGET_TAG" >&2
             exit 1
           fi
           # Normalize CRLF so the same artifact works on Windows, Linux and macOS.
@@ -88,7 +104,7 @@ jobs:
 
   build:
     name: Build ${{ matrix.name }}
-    needs: prepare
+    needs: [classify, prepare]
     strategy:
       fail-fast: false
       matrix:
@@ -117,7 +133,7 @@ jobs:
     permissions:
       contents: read
     env:
-      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      RELEASE_TAG: ${{ needs.classify.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
 
@@ -149,11 +165,16 @@ jobs:
       - name: Build Windows packages
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          RELEASE_CONFIG: ${{ needs.classify.outputs.config }}
+          RELEASE_KIND: ${{ needs.classify.outputs.kind }}
+          RELEASE_VERSION: ${{ needs.classify.outputs.version }}
+          RELEASE_CHANNEL: ${{ matrix.channel }}
         run: |
-          $config = '${{ needs.prepare.outputs.config }}'
-          $kind = '${{ needs.prepare.outputs.kind }}'
-          $version = '${{ needs.prepare.outputs.version }}'
-          $channel = '${{ matrix.channel }}'
+          $config = $env:RELEASE_CONFIG
+          $kind = $env:RELEASE_KIND
+          $version = $env:RELEASE_VERSION
+          $channel = $env:RELEASE_CHANNEL
           if ($kind -eq 'debug') { $channel = "$channel-debug" }
 
           if ($config -eq 'Debug') {
@@ -186,13 +207,20 @@ jobs:
       - name: Build Linux packages
         if: runner.os == 'Linux'
         shell: bash
+        env:
+          RELEASE_CONFIG: ${{ needs.classify.outputs.config }}
+          RELEASE_KIND: ${{ needs.classify.outputs.kind }}
+          RELEASE_VERSION: ${{ needs.classify.outputs.version }}
+          RELEASE_PACK_ID: ${{ needs.classify.outputs.pack_id }}
+          RELEASE_CHANNEL: ${{ matrix.channel }}
+          RELEASE_RID: ${{ matrix.rid }}
         run: |
           set -euo pipefail
-          config='${{ needs.prepare.outputs.config }}'
-          kind='${{ needs.prepare.outputs.kind }}'
-          version='${{ needs.prepare.outputs.version }}'
-          pack_id='${{ needs.prepare.outputs.pack_id }}'
-          channel='${{ matrix.channel }}'
+          config="$RELEASE_CONFIG"
+          kind="$RELEASE_KIND"
+          version="$RELEASE_VERSION"
+          pack_id="$RELEASE_PACK_ID"
+          channel="$RELEASE_CHANNEL"
           if [ "$kind" = 'debug' ]; then channel="$channel-debug"; fi
 
           # appimagetool needs FUSE on Ubuntu.
@@ -201,7 +229,7 @@ jobs:
 
           dotnet publish UnderMineLauncher/UnderMineLauncher.csproj \
             -c "$config" \
-            -r '${{ matrix.rid }}' \
+            -r "$RELEASE_RID" \
             --self-contained true \
             -p:Version="$version" \
             -o publish
@@ -215,7 +243,7 @@ jobs:
             --mainExe UnderMineLauncher \
             --packTitle 'UnderMine Launcher' \
             --packAuthors UnderMine \
-            --runtime '${{ matrix.rid }}' \
+            --runtime "$RELEASE_RID" \
             --channel "$channel" \
             --icon UnderMineLauncher/256x256.png \
             --outputDir Releases
@@ -232,18 +260,25 @@ jobs:
       - name: Build macOS packages
         if: runner.os == 'macOS'
         shell: bash
+        env:
+          RELEASE_CONFIG: ${{ needs.classify.outputs.config }}
+          RELEASE_KIND: ${{ needs.classify.outputs.kind }}
+          RELEASE_VERSION: ${{ needs.classify.outputs.version }}
+          RELEASE_PACK_ID: ${{ needs.classify.outputs.pack_id }}
+          RELEASE_CHANNEL: ${{ matrix.channel }}
+          RELEASE_RID: ${{ matrix.rid }}
         run: |
           set -euo pipefail
-          config='${{ needs.prepare.outputs.config }}'
-          kind='${{ needs.prepare.outputs.kind }}'
-          version='${{ needs.prepare.outputs.version }}'
-          pack_id='${{ needs.prepare.outputs.pack_id }}'
-          channel='${{ matrix.channel }}'
+          config="$RELEASE_CONFIG"
+          kind="$RELEASE_KIND"
+          version="$RELEASE_VERSION"
+          pack_id="$RELEASE_PACK_ID"
+          channel="$RELEASE_CHANNEL"
           if [ "$kind" = 'debug' ]; then channel="$channel-debug"; fi
 
           dotnet publish UnderMineLauncher/UnderMineLauncher.csproj \
             -c "$config" \
-            -r '${{ matrix.rid }}' \
+            -r "$RELEASE_RID" \
             --self-contained true \
             -p:Version="$version" \
             -o publish
@@ -257,7 +292,7 @@ jobs:
             --mainExe UnderMineLauncher \
             --packTitle 'UnderMine Launcher' \
             --packAuthors UnderMine \
-            --runtime '${{ matrix.rid }}' \
+            --runtime "$RELEASE_RID" \
             --channel "$channel" \
             --icon UnderMineLauncher/AppIcon.icns \
             --outputDir Releases
@@ -271,8 +306,8 @@ jobs:
           archive="$(find Releases -maxdepth 1 -name '*.zip' -print -quit)"
           test -n "$pkg"
           test -n "$archive"
-          cp "$pkg" "release-assets/undermine-launcher-${RELEASE_TAG}-${{ matrix.rid }}-setup.pkg"
-          cp "$archive" "release-assets/undermine-launcher-${RELEASE_TAG}-${{ matrix.rid }}-portable.zip"
+          cp "$pkg" "release-assets/undermine-launcher-${RELEASE_TAG}-${RELEASE_RID}-setup.pkg"
+          cp "$archive" "release-assets/undermine-launcher-${RELEASE_TAG}-${RELEASE_RID}-portable.zip"
 
       - name: Upload release assets
         uses: actions/upload-artifact@v7
@@ -283,9 +318,10 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: [prepare, build]
+    needs: [classify, prepare, build]
     if: ${{ github.event_name == 'push' || inputs.publish }}
     runs-on: ubuntu-latest
+    environment: ${{ needs.classify.outputs.environment }}
     permissions:
       contents: write
     steps:
@@ -307,9 +343,9 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          name: UnderMine Launcher ${{ needs.prepare.outputs.tag }}
-          tag_name: ${{ needs.prepare.outputs.tag }}
-          prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
+          name: UnderMine Launcher ${{ needs.classify.outputs.tag }}
+          tag_name: ${{ needs.classify.outputs.tag }}
+          prerelease: ${{ needs.classify.outputs.prerelease == 'true' }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |

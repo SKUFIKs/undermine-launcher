@@ -6,8 +6,12 @@ public record ServerList(
     string GameVersion,
     string LoaderType,
     string IPAddress,
-    ServerConfig? Config);
+    ServerConfig? Config,
+    [property: System.Text.Json.Serialization.JsonPropertyName("serverPublicKey")] string? ServerPublicKey = null,
+    [property: System.Text.Json.Serialization.JsonPropertyName("serverKeyFingerprint")] string? ServerKeyFingerprint = null);
 
 // The API only exposes the loader build for the server; installer/mod/shaders links were removed.
 public record ServerConfig(
-    string LoaderVersion);
+    string LoaderVersion,
+    [property: System.Text.Json.Serialization.JsonPropertyName("serverPublicKey")] string? ServerPublicKey = null,
+    [property: System.Text.Json.Serialization.JsonPropertyName("serverKeyFingerprint")] string? ServerKeyFingerprint = null);

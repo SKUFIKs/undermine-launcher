@@ -32,7 +32,6 @@ namespace UnderMine.Core.Network
             using var request = new HttpRequestMessage(HttpMethod.Get, requestUrl);
 
             var token = loginResult.Token;
-            _reporter.Log($"Using token (first 10 chars): {token?.Substring(0, Math.Min(10, token.Length))}...");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
             try

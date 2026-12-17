@@ -14,7 +14,8 @@
 
 Workflow `.github/workflows/release.yml`:
 
-- определяет конфигурацию по суффиксу `-debug` / `-dev` / `-beta`;
+- проверяет тег по строгому шаблону версии и один раз классифицирует его как
+  stable (`vX.Y.Z`) или debug (`vX.Y.Z-debug.N` / `-dev.N` / `-beta.N`);
 - берёт содержимое `.env` из GitHub Secret `ENV_FILE` окружения `debug` или
   `release` и передаёт его всем платформенным сборкам;
 - собирает матрицу:
@@ -55,10 +56,9 @@ Workflow `.github/workflows/release.yml`:
 В GitHub: **Settings → Rules → Rulesets → New ruleset → New tag ruleset**.
 
 - Target tags: **Include by pattern** → `v*`.
-- Включить **Restrict deletions**.
-- Включить **Restrict updates**.
-- При необходимости включить **Restrict creations** и добавить в **Bypass list**
-  только администраторов/мейнтейнеров.
+- Включить **Restrict creations**, **Restrict deletions** и **Restrict updates**.
+- Добавить в **Bypass list** только release-мейнтейнера (или администраторов
+  репозитория, если они отвечают за выпуск).
 
 Автоматически то же самое создаёт:
 
@@ -66,8 +66,9 @@ Workflow `.github/workflows/release.yml`:
 .\scripts\setup-github.ps1
 ```
 
-Скрипт создаёт ruleset `release-tags` с запретом удаления и изменения тегов `v*`.
-Он не ограничивает создание тегов, чтобы разработчики могли выпускать debug-теги.
+Скрипт создаёт ruleset `release-tags` с запретом создания, удаления и изменения
+тегов `v*`. Создавать и изменять такие теги может только пользователь
+`-ReleaseReviewerId` (по умолчанию `@SKUFIKs`) через bypass list.
 
 ## GitHub Environments
 
@@ -104,8 +105,9 @@ zip, AppImage, `.pkg` и Velopack-пакет. Пароли, токены и пр
 
 > GitHub environment policies используют glob-паттерны (`*`, `?`), а не regex.
 > Поэтому `v*` для release — широкая маска; реальное разделение обеспечивает
-> выражение `environment:` в `release.yml`, которое отправляет `-debug`/`-dev`/
-> `-beta` теги в окружение `debug`.
+> единый классификатор тега в `release.yml`: окружение, конфигурация, pack id,
+> prerelease-флаг и канал берутся из одного результата проверки. Теги с
+> несовпадающим регистром или лишними символами отклоняются до сборки.
 
 Проверьте в **Settings → Environments**, что для `release` включены
 **Required reviewers** и нужные **Deployment branches and tags**.

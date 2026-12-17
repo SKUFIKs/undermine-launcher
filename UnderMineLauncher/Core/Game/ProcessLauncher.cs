@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using UnderMine.Models;
 
@@ -59,7 +60,11 @@ namespace UnderMine.Core.Game
             string launcherVersion = "1.0",
             bool fullscreen = false,
             string? apiBaseUrl = null,
-            string? deviceId = null)
+            string? deviceId = null,
+            string? serverId = null,
+            IReadOnlyList<ServerList>? trustedServers = null,
+            ServerList? selectedServer = null,
+            string? serverAssertionEndpoint = null)
         {
             nativesDir ??= NativesExtractor.GetNativesDirectory(gameDir);
 
@@ -67,7 +72,7 @@ namespace UnderMine.Core.Game
             if (string.IsNullOrWhiteSpace(launcherVersion)) launcherVersion = "1.0";
 
             var substitutions = BuildSubstitutions(
-                manifest, gameDir, nativesDir, username, uuid, accessToken, launcherName, launcherVersion);
+                manifest, gameDir, nativesDir, username, uuid, launcherName, launcherVersion);
 
             // Forge/NeoForge profiles ship their own "-p" module path. It has to be resolved before
             // the classpath is built: those jars must not also appear on the classpath, otherwise
@@ -143,7 +148,17 @@ namespace UnderMine.Core.Game
                 startInfo.Environment["UNDERMINE_API_URL"] = apiBaseUrl.TrimEnd('/');
             if (!string.IsNullOrWhiteSpace(deviceId))
                 startInfo.Environment["UNDERMINE_DEVICE_ID"] = deviceId;
-            // The authmod reads this as an alternative to the ${accessToken} game argument.
+            SetServerTrustEnvironment(
+                startInfo,
+                serverId,
+                trustedServers,
+                selectedServer,
+                manifest);
+            if (!string.IsNullOrWhiteSpace(serverAssertionEndpoint))
+                startInfo.Environment["UNDERMINE_SERVER_ASSERTION_ENDPOINT"] = serverAssertionEndpoint.Trim();
+            // Authmod reads the token from the environment. Legacy manifests may still
+            // contain ${accessToken} placeholders; BuildSubstitutions replaces them with
+            // a harmless dummy so the real JWT never reaches argv or process listings.
             if (!string.IsNullOrWhiteSpace(accessToken))
                 startInfo.Environment["UNDERMINE_AUTH_TOKEN"] = accessToken;
             var javaHome = Path.GetDirectoryName(Path.GetDirectoryName(javaPath));
@@ -154,6 +169,111 @@ namespace UnderMine.Core.Game
             _logger.LogInformation("Classpath entries: {Count}", classpath.Count(c => c == Path.PathSeparator) + 1);
 
             return startInfo;
+        }
+
+        private static void SetServerTrustEnvironment(
+            ProcessStartInfo startInfo,
+            string? serverId,
+            IReadOnlyList<ServerList>? trustedServers,
+            ServerList? selectedServer,
+            BuildManifest manifest)
+        {
+            var entries = new Dictionary<string, TrustedServerEntry>(StringComparer.OrdinalIgnoreCase);
+
+            void Add(string? id, string? name, string? publicKey, string? fingerprint)
+            {
+                var key = id?.Trim();
+                if (string.IsNullOrEmpty(key))
+                    return;
+
+                if (!entries.TryGetValue(key, out var entry))
+                {
+                    entry = new TrustedServerEntry { ServerId = key };
+                    entries[key] = entry;
+                }
+
+                entry.ServerName = FirstNonEmpty(name, entry.ServerName);
+                entry.ServerPublicKey = FirstNonEmpty(publicKey, entry.ServerPublicKey);
+                entry.ServerKeyFingerprint = FirstNonEmpty(fingerprint, entry.ServerKeyFingerprint);
+            }
+
+            if (trustedServers != null)
+            {
+                foreach (var server in trustedServers)
+                {
+                    Add(
+                        server.Id,
+                        server.ServerName,
+                        GetServerPublicKey(server),
+                        GetServerKeyFingerprint(server));
+                }
+            }
+
+            if (selectedServer != null)
+            {
+                Add(
+                    selectedServer.Id,
+                    selectedServer.ServerName,
+                    GetServerPublicKey(selectedServer),
+                    GetServerKeyFingerprint(selectedServer));
+            }
+
+            var effectiveServerId = FirstNonEmpty(serverId, selectedServer?.Id);
+            Add(
+                effectiveServerId,
+                null,
+                manifest.ServerPublicKey,
+                manifest.ServerKeyFingerprint);
+
+            if (!string.IsNullOrWhiteSpace(effectiveServerId))
+                startInfo.Environment["UNDERMINE_SERVER_ID"] = effectiveServerId;
+
+            if (effectiveServerId != null && entries.TryGetValue(effectiveServerId, out var selected))
+            {
+                if (!string.IsNullOrWhiteSpace(selected.ServerPublicKey))
+                    startInfo.Environment["UNDERMINE_SERVER_PUBLIC_KEY"] = selected.ServerPublicKey;
+                if (!string.IsNullOrWhiteSpace(selected.ServerKeyFingerprint))
+                    startInfo.Environment["UNDERMINE_SERVER_KEY_FINGERPRINT"] = selected.ServerKeyFingerprint;
+            }
+
+            var trusted = entries.Values
+                .Where(entry =>
+                    !string.IsNullOrWhiteSpace(entry.ServerPublicKey) ||
+                    !string.IsNullOrWhiteSpace(entry.ServerKeyFingerprint))
+                .OrderBy(entry => entry.ServerId, StringComparer.Ordinal)
+                .ToList();
+
+            if (trusted.Count == 0)
+                return;
+
+            var json = JsonSerializer.Serialize(trusted, TrustedServersJsonOptions);
+            startInfo.Environment["UNDERMINE_TRUSTED_SERVERS"] = json;
+        }
+
+        private static string? GetServerPublicKey(ServerList server)
+            => FirstNonEmpty(server.ServerPublicKey, server.Config?.ServerPublicKey);
+
+        private static string? GetServerKeyFingerprint(ServerList server)
+            => FirstNonEmpty(server.ServerKeyFingerprint, server.Config?.ServerKeyFingerprint);
+
+        private static string? FirstNonEmpty(string? preferred, string? fallback)
+        {
+            var value = !string.IsNullOrWhiteSpace(preferred) ? preferred : fallback;
+            return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+        }
+
+        private static readonly JsonSerializerOptions TrustedServersJsonOptions = new()
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+        };
+
+        private sealed class TrustedServerEntry
+        {
+            public string ServerId { get; set; } = string.Empty;
+            public string? ServerName { get; set; }
+            public string? ServerPublicKey { get; set; }
+            public string? ServerKeyFingerprint { get; set; }
         }
 
         /// <summary>
@@ -653,13 +773,17 @@ namespace UnderMine.Core.Game
             string nativesDir,
             string username,
             string uuid,
-            string accessToken,
             string launcherName,
             string launcherVersion)
         {
             var assetsDir = Path.Combine(gameDir, "assets");
             var librariesDir = Path.Combine(gameDir, "libraries");
             var assetIndex = ResolveAssetIndex(manifest, gameDir);
+            // Older manifests (including the API's default generator) still contain
+            // ${accessToken}-style placeholders. Never substitute the real bearer token:
+            // keep a benign value for argument-shape compatibility and pass the JWT only
+            // through UNDERMINE_AUTH_TOKEN for API calls.
+            const string redactedAccessToken = "0";
 
             return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -675,9 +799,9 @@ namespace UnderMine.Core.Game
                 ["assets_index_name"] = assetIndex,
                 ["uuid"] = uuid,
                 ["auth_uuid"] = uuid,
-                ["accessToken"] = accessToken,
-                ["auth_access_token"] = accessToken,
-                ["auth_session"] = accessToken,
+                ["accessToken"] = redactedAccessToken,
+                ["auth_access_token"] = redactedAccessToken,
+                ["auth_session"] = redactedAccessToken,
                 ["userType"] = "msa",
                 ["user_type"] = "msa",
                 ["versionType"] = manifest.DisplayName,
