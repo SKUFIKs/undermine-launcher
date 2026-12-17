@@ -40,8 +40,8 @@ API выдаёт JWT, список серверов, статусы, клиен�
 
 - Вход и регистрация через API UnderMine с подтверждением аккаунта в Telegram.
 - Автологин по сохранённому JWT с проверкой токена на сервере.
-- «Запомнить меня»: логин и зашифрованный пароль сохраняются в `settings.json`
-  (см. [ограничения](#безопасность-и-приватность)).
+- «Запомнить логин»: имя пользователя сохраняется в `settings.json` для
+  автозаполнения; пароль на диск не записывается.
 - Список активных серверов с кэшем на диске и выбором сервера по умолчанию.
 - Live-статусы серверов из `/servers/status`:
   - зелёная/красная/серая точка и число игроков в списке;
@@ -89,7 +89,7 @@ API выдаёт JWT, список серверов, статусы, клиен�
 
 ### AuthWindow
 
-- Вход: логин, пароль, показать/скрыть пароль, «Запомнить меня».
+- Вход: логин, пароль, показать/скрыть пароль, «Запомнить логин».
 - Регистрация: логин 3–16 символов (латиница и цифры), пароль не короче 8 символов;
   подтверждение пароля.
 - Telegram: кнопка **«Открыть Telegram»**, копирование команды, ввод 6-значного кода,
@@ -183,7 +183,7 @@ API выдаёт JWT, список серверов, статусы, клиен�
 | `AuthService` | login / register / Telegram confirm / resend / validate-token |
 | `UserClient` | user_data, statistics, servers, statuses, manifest |
 | `SessionStore` | сохранение JWT между запусками |
-| `ProfileManager` | настройки лаунчера и «Запомнить меня» |
+| `ProfileManager` | настройки лаунчера и запоминание логина |
 | `ServerListCache` | кэш последнего списка серверов |
 | `ClientSyncService` | синхронизация, ZIP-чанки и prune файлов |
 | `JavaRuntimeService` | поиск/скачивание JRE |
@@ -348,6 +348,7 @@ API__BaseUrl=http://127.0.0.1:5000
 | `API__UserStatsEndpoint` | `/api/v1.0/user_data/statistics` | Статистика |
 | `API__ServerListEndpoint` | `/api/v1.0/servers` | Серверы |
 | `API__ServerStatusEndpoint` | `/api/v1.0/servers/status` | Статусы серверов |
+| `API__ServerAssertionEndpoint` | `/api/v1.0/auth/server-assertion` | Выпуск server proof для authmod v3 |
 | `API__JavaRuntimeEndpoint` | `/api/v1.0/java` | Java runtime |
 | `API__ReportsEndpoint` | `/api/v1.0/reports` | Краш-репорты |
 
@@ -370,6 +371,7 @@ API__BaseUrl=https://staging.undermine.click/
 # API__BaseUrl=https://api.undermine.click/
 
 API__ServerStatusEndpoint=/api/v1.0/servers/status
+API__ServerAssertionEndpoint=/api/v1.0/auth/server-assertion
 API__ReportsEndpoint=/api/v1.0/reports
 
 # Velopack background updates (defaults are suitable for production)
@@ -432,8 +434,8 @@ Get-Content .env.release -Raw |
 | **Default** | Сбрасывает память на `6144`, очищает Java и путь установки |
 | **Open logs** | Открывает каталог сессионных логов `launcher-logs/` |
 
-«Запомнить меня» находится в окне входа: при успешном логине логин и зашифрованный
-пароль сохраняются в `settings.json`.
+«Запомнить логин» находится в окне входа: при успешном логине сохраняется только имя
+пользователя. Пароль не записывается; автологин использует `session.json`.
 
 Статусы серверов обновляются раз в **60 секунд**; отдельной настройки интервала нет.
 
@@ -468,6 +470,7 @@ User-Agent: UnderMineLauncher/<version>
 | `GET` | `/api/v1.0/servers/status` | Статусы серверов: online, игроки, пинг, TPS, аптайм |
 | `GET` | `/api/v1.0/servers/{id}` | Детали сервера |
 | `GET` | `/api/v1.0/servers/{id}/manifest` | Клиентский манифест |
+| `POST` | `/api/v1.0/auth/server-assertion` | Короткоживущее доказательство для игрового сервера; вызывается authmod с пользовательским Bearer только к API |
 | `GET` | `/api/v1.0/java/{major}?os=&arch=` | Метаданные JRE |
 | `GET` | `/api/v1.0/java/{major}/download?os=&arch=` | Архив JRE |
 | `POST` | `/api/v1.0/reports` | Краш-репорт (`multipart/form-data`) |
@@ -633,18 +636,41 @@ TPS не входит в Server List Ping. Он появляется тольк�
   если такого аргумента ещё нет.
 - `--username` / `${auth_player_name}` получают **`realName`**, а не lower-case логин.
 - Поддерживаются плейсхолдеры `${version}`, `${game_directory}`, `${assets_root}`,
-  `${assets_index_name}`, `${auth_uuid}`, `${auth_access_token}`, `${user_type}`,
-  `${version_type}`, `${library_directory}`, `${classpath_separator}`,
-  `${natives_directory}`, `${launcher_name}`, `${launcher_version}` и другие.
+  `${assets_index_name}`, `${auth_uuid}`, `${user_type}`, `${version_type}`,
+  `${library_directory}`, `${classpath_separator}`, `${natives_directory}`,
+  `${launcher_name}`, `${launcher_version}` и другие.
 - В окружение игры передаются:
-  - `UNDERMINE_AUTH_TOKEN` — JWT (authmod может использовать вместо аргумента);
+  - `UNDERMINE_AUTH_TOKEN` — JWT (единственный канал передачи токена в игру);
   - `UNDERMINE_API_URL` — базовый URL API;
   - `UNDERMINE_DEVICE_ID` — device id;
+  - `UNDERMINE_SERVER_ID` — ID выбранного сервера;
+  - `UNDERMINE_SERVER_ASSERTION_ENDPOINT` — путь API для выпуска server proof;
+  - `UNDERMINE_SERVER_PUBLIC_KEY` и `UNDERMINE_SERVER_KEY_FINGERPRINT` — зарегистрированный
+    публичный ключ и fingerprint выбранного сервера, если API их вернул;
+  - `UNDERMINE_TRUSTED_SERVERS` — JSON-массив доверенных серверов
+    `{serverId, serverName, serverPublicKey, serverKeyFingerprint}`; передаётся,
+    только если API вернул ключи/fingerprint хотя бы для одного сервера;
   - `JAVA_HOME` — каталог выбранной JRE;
   - `GAME_DIR` — каталог инстанса.
 
-Токен маскируется в логах запуска: и точное значение, и JWT-подобные аргументы
-заменяются на `***`.
+Манифесты, ссылающиеся на `${accessToken}`, `${auth_access_token}` или
+`${auth_session}` в аргументах, сохраняют совместимость со старыми сборками:
+вместо реального JWT подставляется безопасная заглушка `0`. Пользовательский токен
+передаётся игре только через `UNDERMINE_AUTH_TOKEN` и не попадает в командную строку.
+В логах запуска JWT-подобные значения дополнительно маскируются на `***`.
+Префикс токена также не пишется в журнал при запросах профиля.
+
+Метаданные личности сервера (`serverPublicKey`, `serverKeyFingerprint`) читаются из
+`/servers`, `/servers/{id}` (включая вложенный `config`) и клиентского манифеста.
+Лаунчер не придумывает ключи и не передаёт их для серверов без такой привязки: при
+отсутствии метаданных `UNDERMINE_TRUSTED_SERVERS` не задаётся, чтобы authmod мог
+использовать временный режим совместимости.
+
+В минимальном режиме JWT по-прежнему передаётся игре через
+`UNDERMINE_AUTH_TOKEN`, но authmod v3 должен использовать его только для вызова
+`UNDERMINE_API_URL` + `UNDERMINE_SERVER_ASSERTION_ENDPOINT` и отправлять серверу
+только полученный короткоживущий proof. Долгосрочный локальный token broker в этой
+версии лаунчера не входит в минимальный объём миграции.
 
 ---
 
@@ -763,10 +789,11 @@ manifest.json, launched.marker
 
 ### Безопасность путей
 
-`PathSafety.ResolveUnderRoot` нормализует путь и проверяет, что он остаётся внутри
-каталога инстанса. Абсолютные пути и `..` отклоняются — скомпрометированный манифест
-не сможет записать или удалить файл вне игры. Проверка используется для загрузки,
-prune и извлечения natives.
+`PathSafety.ResolveUnderRoot` нормализует путь и проверяет, что он остаётся строго
+внутри каталога инстанса. Абсолютные пути, `..` и сам корень отклоняются — скомпрометированный
+манифест не сможет записать или удалить файл вне игры. Имя папки инстанса дополнительно
+проверяется как безопасный дочерний сегмент, а имена файлов natives очищаются от
+разделителей, дисковых префиксов и dot-сегментов.
 
 ---
 
@@ -840,7 +867,7 @@ Minecraft-файл. Файлы хранятся в PostgreSQL и доступн�
 Содержимое:
 
 ```text
-settings.json          настройки: память, Java, папка установки, remember-me
+settings.json          настройки: память, Java, папка установки, сохранённый логин
 session.json           сохранённый JWT + userId + login
 servers.json           кэш последнего списка серверов
 device-id              fallback device id (если ОС не дала стабильный id)
@@ -895,10 +922,9 @@ instances/<Server>/    игровые инстансы
 - `session.json` хранит JWT **в открытом виде** (на Unix — права `600`; на Windows
   действуют ACL `%AppData%`). Это компромисс ради автологина без системного
   хранилища секретов.
-- Пароль для «запомнить меня» шифруется AES-CBC с **фиксированным ключом и IV,
-  встроенными в сборку**. Это обратимая обфускация, а не надёжное хранилище: любой,
-  кто получил файл и бинарник, может его расшифровать. Не включайте «Запомнить меня»
-  на общих машинах.
+- Пароль для «запомнить логин» **не сохраняется**. Старые версии могли оставить в
+  `settings.json` поле `EncryptedPassword`; при загрузке оно удаляется и больше не
+  используется. Для автологина применяется `session.json` с серверно отзываемым JWT.
 - Лаунчер не проверяет подпись манифеста: доверие строится на HTTPS и на том, что URL
   API задан доверенной конфигурацией.
 
@@ -926,7 +952,7 @@ instances/<Server>/    игровые инстансы
 dotnet test UnderMineLauncher.sln
 ```
 
-Сейчас **130 тестов**. Покрыто:
+Сейчас **155 тестов**. Покрыто:
 
 - path safety и prune-политики;
 - синхронизация, classpath, ZIP-чанки, параллельная загрузка и кэш хэшей;

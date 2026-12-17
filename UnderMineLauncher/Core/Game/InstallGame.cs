@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -61,7 +62,8 @@ namespace UnderMine.Core.Game
             LauncherOptions options,
             CancellationToken ct,
             string? serverNameHint = null,
-            string? serverAddress = null)
+            string? serverAddress = null,
+            IReadOnlyList<ServerList>? trustedServers = null)
         {
             try
             {
@@ -74,15 +76,16 @@ namespace UnderMine.Core.Game
                 // unreachable, fall back to the name passed by the UI / cached server list.
                 string serverName;
                 string serverDisplayName;
+                ServerList? serverInfo = null;
                 try
                 {
-                    var serverInfo = await _userClient.GetServerConfig(loginResult, ct, serverId)
+                    serverInfo = await _userClient.GetServerConfig(loginResult, ct, serverId)
                         ?? throw new InvalidOperationException("Server config not received.");
 
                     // The instance folder keeps the API's canonical name; the in-game entry uses
                     // the name the player selected in the launcher (they match in practice).
                     string? folderName = serverInfo.ServerName;
-                    serverName = SanitizeFolderName(folderName);
+                    serverName = PathSafety.SanitizeFolderName(folderName);
                     string? displayName = string.IsNullOrWhiteSpace(serverNameHint) ? folderName : serverNameHint;
                     serverDisplayName = string.IsNullOrWhiteSpace(displayName) ? "Server" : displayName!.Trim();
                 }
@@ -93,7 +96,7 @@ namespace UnderMine.Core.Game
                 catch (Exception ex)
                 {
                     serverDisplayName = string.IsNullOrWhiteSpace(serverNameHint) ? "Server" : serverNameHint!.Trim();
-                    serverName = SanitizeFolderName(serverDisplayName);
+                    serverName = PathSafety.SanitizeFolderName(serverDisplayName);
                     _logger.LogWarning(ex, "Server config unavailable; using instance name {ServerName}", serverName);
                     _reporter.Log("Offline mode: using the cached instance.", "WARN");
                 }
@@ -102,7 +105,8 @@ namespace UnderMine.Core.Game
                 var root = string.IsNullOrWhiteSpace(options.InstallationPath)
                     ? _systemService.GetStorageDirectory().Value
                     : options.InstallationPath!;
-                var instancePath = Path.Combine(root, "instances", serverName);
+                var instancesRoot = Path.Combine(root, "instances");
+                var instancePath = PathSafety.ResolveChildUnderRoot(instancesRoot, serverName);
                 Directory.CreateDirectory(instancePath);
                 _logger.LogInformation("Instance path: {InstancePath}", instancePath);
                 _reporter.Log($"Instance path: {instancePath}");
@@ -209,7 +213,11 @@ namespace UnderMine.Core.Game
                     "UnderMineLauncher",
                     options.LauncherVersion,
                     apiBaseUrl: contextData.BaseUrl,
-                    deviceId: deviceId);
+                    deviceId: deviceId,
+                    serverId: serverId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    trustedServers: trustedServers,
+                    selectedServer: serverInfo,
+                    serverAssertionEndpoint: contextData.ServerAssertionEndpoint);
 
                 var process = _processLauncher.Launch(startInfo);
                 process.Exited += (_, _) => _logger.LogInformation("Game exited with code {Code}", TryGetExitCode(process));
@@ -250,15 +258,6 @@ namespace UnderMine.Core.Game
         {
             try { return process.ExitCode; }
             catch { return null; }
-        }
-
-        private static string SanitizeFolderName(string? name)
-        {
-            if (string.IsNullOrWhiteSpace(name)) return "server";
-
-            var invalid = Path.GetInvalidFileNameChars();
-            var cleaned = new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray()).Trim();
-            return string.IsNullOrEmpty(cleaned) ? "server" : cleaned;
         }
 
         private static void CacheManifest(string instancePath, BuildManifest manifest)

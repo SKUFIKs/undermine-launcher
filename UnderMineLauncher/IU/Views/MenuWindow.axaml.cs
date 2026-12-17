@@ -519,7 +519,8 @@ public partial class MenuWindow : Window
                 options,
                 _installCts.Token,
                 selectedServer.ServerName,
-                selectedServer.IPAddress);
+                selectedServer.IPAddress,
+                _serverItems.Select(item => item.Server).ToList());
 
             if (launchResult)
                 ShowSuccess($"«{selectedServer.ServerName}» запущен!");

@@ -21,8 +21,8 @@ namespace UnderMine.Core.Game
     /// </summary>
     public class ClientSyncService
     {
-        // A large sync (tens of thousands of files / hundreds of MB) must not be aborted by the
-        // API client's 30s timeout, so downloads use a dedicated client (cancellation instead).
+        // A large sync can outlive the API client's 30s timeout. Use a dedicated client
+        // with a finite overall timeout; the caller can still cancel immediately.
         private static readonly HttpClient DownloadClient = CreateDownloadClient();
 
         private static HttpClient CreateDownloadClient()
@@ -34,7 +34,7 @@ namespace UnderMine.Core.Game
                 MaxConnectionsPerServer = 64,
                 PooledConnectionLifetime = TimeSpan.FromMinutes(5)
             };
-            return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+            return new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(30) };
         }
 
         private readonly ProgressService _reporter;
@@ -640,7 +640,7 @@ namespace UnderMine.Core.Game
             {
                 await using (var entryStream = entry.Open())
                 {
-                    var hash = await CopyStreamWithSha256Async(entryStream, tempPath, ct);
+                    var hash = await CopyStreamWithSha256Async(entryStream, tempPath, file.Size, ct);
                     if (!string.IsNullOrEmpty(file.Sha256) &&
                         !string.Equals(hash, file.Sha256, StringComparison.OrdinalIgnoreCase))
                     {
@@ -672,7 +672,7 @@ namespace UnderMine.Core.Game
                     response.EnsureSuccessStatusCode();
 
                     await using var content = await response.Content.ReadAsStreamAsync(ct);
-                    var downloadedHash = await CopyStreamWithSha256Async(content, tempZip, ct);
+                    var downloadedHash = await CopyStreamWithSha256Async(content, tempZip, bundle.Size, ct);
 
                     if (!string.IsNullOrEmpty(bundle.Sha256) &&
                         !string.Equals(downloadedHash, bundle.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -796,53 +796,60 @@ namespace UnderMine.Core.Game
             var localPath = PathSafety.ResolveUnderRoot(gameDir, file.Path);
             var tempPath = localPath + ".tmp";
 
-            for (int attempt = 1; attempt <= MaxRetries; attempt++)
+            try
             {
-                try
+                for (int attempt = 1; attempt <= MaxRetries; attempt++)
                 {
-                    Directory.CreateDirectory(Path.GetDirectoryName(localPath)!);
-
-                    using var response = await DownloadClient.GetAsync(file.Url, HttpCompletionOption.ResponseHeadersRead, ct);
-                    response.EnsureSuccessStatusCode();
-
-                    await using var contentStream = await response.Content.ReadAsStreamAsync(ct);
-                    var downloadedHash = await CopyStreamWithSha256Async(contentStream, tempPath, ct);
-
-                    if (!string.IsNullOrEmpty(file.Sha256) &&
-                        !string.Equals(downloadedHash, file.Sha256, StringComparison.OrdinalIgnoreCase))
+                    try
                     {
-                        _logger.LogWarning("Hash mismatch for {Path} (attempt {Attempt}/{MaxRetries})",
-                            file.Path, attempt, MaxRetries);
-                        File.Delete(tempPath);
+                        Directory.CreateDirectory(Path.GetDirectoryName(localPath)!);
 
-                        if (attempt < MaxRetries)
+                        using var response = await DownloadClient.GetAsync(file.Url, HttpCompletionOption.ResponseHeadersRead, ct);
+                        response.EnsureSuccessStatusCode();
+
+                        await using var contentStream = await response.Content.ReadAsStreamAsync(ct);
+                        var downloadedHash = await CopyStreamWithSha256Async(contentStream, tempPath, file.Size, ct);
+
+                        if (!string.IsNullOrEmpty(file.Sha256) &&
+                            !string.Equals(downloadedHash, file.Sha256, StringComparison.OrdinalIgnoreCase))
                         {
-                            await Task.Delay(TimeSpan.FromSeconds(Math.Pow(2, attempt)), ct);
-                            continue;
+                            _logger.LogWarning("Hash mismatch for {Path} (attempt {Attempt}/{MaxRetries})",
+                                file.Path, attempt, MaxRetries);
+                            File.Delete(tempPath);
+
+                            if (attempt < MaxRetries)
+                            {
+                                await Task.Delay(TimeSpan.FromSeconds(Math.Pow(2, attempt)), ct);
+                                continue;
+                            }
+
+                            throw new InvalidOperationException($"Hash validation failed for {file.Path} after {MaxRetries} attempts");
                         }
 
-                        throw new InvalidOperationException($"Hash validation failed for {file.Path} after {MaxRetries} attempts");
+                        File.Move(tempPath, localPath, overwrite: true);
+                        return;
                     }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex) when (attempt < MaxRetries)
+                    {
+                        _logger.LogWarning(ex, "Download failed for {Path} (attempt {Attempt}/{MaxRetries})",
+                            file.Path, attempt, MaxRetries);
 
-                    File.Move(tempPath, localPath, overwrite: true);
-                    return;
+                        try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                        await Task.Delay(TimeSpan.FromSeconds(Math.Pow(2, attempt)), ct);
+                    }
                 }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch (Exception ex) when (attempt < MaxRetries)
-                {
-                    _logger.LogWarning(ex, "Download failed for {Path} (attempt {Attempt}/{MaxRetries})",
-                        file.Path, attempt, MaxRetries);
 
-                    try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
-                    await Task.Delay(TimeSpan.FromSeconds(Math.Pow(2, attempt)), ct);
-                }
+                _logger.LogError("Failed to download {Path} after {MaxRetries} attempts", file.Path, MaxRetries);
+                throw new InvalidOperationException($"Failed to download {file.Path} after {MaxRetries} attempts");
             }
-
-            _logger.LogError("Failed to download {Path} after {MaxRetries} attempts", file.Path, MaxRetries);
-            throw new InvalidOperationException($"Failed to download {file.Path} after {MaxRetries} attempts");
+            finally
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            }
         }
 
         /// <summary>
@@ -951,10 +958,15 @@ namespace UnderMine.Core.Game
         private static async Task<string> CopyStreamWithSha256Async(
             Stream source,
             string destinationPath,
+            long expectedBytes,
             CancellationToken ct)
         {
+            if (expectedBytes < 0)
+                throw new InvalidDataException("Download declared a negative size.");
+
             var buffer = ArrayPool<byte>.Shared.Rent(81920);
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            long bytesWritten = 0;
             try
             {
                 await using var output = new FileStream(
@@ -971,8 +983,21 @@ namespace UnderMine.Core.Game
                     if (read == 0)
                         break;
 
+                    bytesWritten += read;
+                    if (bytesWritten > expectedBytes)
+                    {
+                        throw new InvalidDataException(
+                            $"Download exceeded the declared size of {expectedBytes} bytes.");
+                    }
+
                     hash.AppendData(buffer, 0, read);
                     await output.WriteAsync(buffer.AsMemory(0, read), ct);
+                }
+
+                if (bytesWritten != expectedBytes)
+                {
+                    throw new InvalidDataException(
+                        $"Download size mismatch: expected {expectedBytes} bytes, got {bytesWritten}.");
                 }
             }
             finally

@@ -46,23 +46,8 @@ public sealed class SessionStore
             Login = result.Login
         };
 
-        var temp = _path + ".tmp";
-        await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(data, Options));
-
-        try
-        {
-            File.Move(temp, _path, overwrite: true);
-
-            if (!OperatingSystem.IsWindows())
-            {
-                File.SetUnixFileMode(_path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            }
-        }
-        catch
-        {
-            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
-            throw;
-        }
+        await PrivateFile.WriteAllTextAtomicallyAsync(
+            _path, JsonSerializer.Serialize(data, Options));
     }
 
     public async Task<SessionData?> LoadAsync()

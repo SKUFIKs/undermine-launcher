@@ -260,6 +260,12 @@ namespace UnderMine.Services
             }
 
             if (!Directory.Exists(path)) Directory.CreateDirectory(path);
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(
+                    path,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
             return new AppPath(path);
         }
 

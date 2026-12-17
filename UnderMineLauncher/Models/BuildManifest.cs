@@ -44,6 +44,16 @@ public class BuildManifest
     /// </summary>
     [JsonPropertyName("bundles")]
     public List<ManifestBundle> Bundles { get; set; } = new();
+
+    /// <summary>
+    /// Optional registered Ed25519 server identity published by the API when the
+    /// server has migrated to auth protocol v3.
+    /// </summary>
+    [JsonPropertyName("serverPublicKey")]
+    public string? ServerPublicKey { get; set; }
+
+    [JsonPropertyName("serverKeyFingerprint")]
+    public string? ServerKeyFingerprint { get; set; }
 }
 
 /// <summary>One ZIP chunk of small files advertised by the API.</summary>

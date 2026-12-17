@@ -62,6 +62,41 @@ namespace UnderMine.Tests
             }
         }
 
+        [Fact]
+        public void Extract_RejectsTraversalAndRootedEntryNames()
+        {
+            var gameDir = Path.Combine(Path.GetTempPath(), "undermine-native-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var classifier = NativesExtractor.GetPlatformClassifier();
+                var libsDir = Path.Combine(gameDir, "libraries", "org", "lwjgl");
+                Directory.CreateDirectory(libsDir);
+
+                var jarPath = Path.Combine(libsDir, $"lwjgl-3.3.3-natives-{classifier}.jar");
+                var absoluteEscape = Path.Combine(gameDir, "absolute-escape.dll");
+                CreateJar(
+                    jarPath,
+                    "../escape.dll",
+                    "..\\escape-win.dll",
+                    absoluteEscape,
+                    "nested/ok.dll");
+
+                var relativeJar = $"libraries/org/lwjgl/{Path.GetFileName(jarPath)}";
+                var extracted = NativesExtractor.Extract(
+                    gameDir, new[] { relativeJar }, NullLogger.Instance);
+
+                Assert.Equal(1, extracted);
+                Assert.True(File.Exists(Path.Combine(gameDir, "natives", "ok.dll")));
+                Assert.False(File.Exists(Path.Combine(gameDir, "escape.dll")));
+                Assert.False(File.Exists(Path.Combine(gameDir, "escape-win.dll")));
+                Assert.False(File.Exists(absoluteEscape));
+            }
+            finally
+            {
+                try { Directory.Delete(gameDir, true); } catch { /* best effort */ }
+            }
+        }
+
         private static void CreateJar(string path, params string[] fileEntries)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);

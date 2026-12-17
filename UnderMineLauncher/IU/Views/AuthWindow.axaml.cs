@@ -157,13 +157,11 @@ public partial class AuthWindow : Window
                 {
                     profile.Username = username;
                     profile.SaveUser = true;
-                    profile.Password = password;
                 }
                 else
                 {
                     profile.Username = string.Empty;
                     profile.SaveUser = false;
-                    profile.Password = null;
                 }
 
                 await profile.Save();
@@ -705,7 +703,6 @@ public partial class AuthWindow : Window
         {
             SaveUserBox.IsChecked = true;
             LogBox.Text = loaded.Username;
-            PassBox.Text = loaded.Password;
         }
     }
 
@@ -716,14 +713,11 @@ public partial class AuthWindow : Window
         if (SaveUserBox.IsChecked == true)
         {
             var username = LogBox.Text;
-            var password = PassBox.Text;
 
             if (!string.IsNullOrEmpty(username))
             {
                 profile.Username = username;
                 profile.SaveUser = true;
-                if (!string.IsNullOrEmpty(password))
-                    profile.Password = password;
                 await profile.Save();
             }
         }
@@ -731,7 +725,6 @@ public partial class AuthWindow : Window
         {
             profile.SaveUser = false;
             profile.Username = string.Empty;
-            profile.Password = null;
             await profile.Save();
         }
     }

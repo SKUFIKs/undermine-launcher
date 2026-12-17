@@ -16,6 +16,7 @@ public class ContextData
     public string UserStatsEndpoint { get; set; } = "/api/v1.0/user_data/statistics";
     public string ServerListEndpoint { get; set; } = "/api/v1.0/servers";
     public string ServerStatusEndpoint { get; set; } = "/api/v1.0/servers/status";
+    public string ServerAssertionEndpoint { get; set; } = "/api/v1.0/auth/server-assertion";
     public string JavaRuntimeEndpoint { get; set; } = "/api/v1.0/java";
     public string ReportsEndpoint { get; set; } = "/api/v1.0/reports";
 }
