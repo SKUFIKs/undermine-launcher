@@ -38,7 +38,8 @@ API выдаёт JWT, список серверов, статусы, клиен�
 
 ## Возможности
 
-- Вход и регистрация через API UnderMine с подтверждением аккаунта в Telegram.
+- Вход и регистрация через API UnderMine с подтверждением аккаунта в Telegram;
+  ссылка для бота показывается также в виде QR-кода.
 - Автологин по сохранённому JWT с проверкой токена на сервере.
 - «Запомнить логин»: имя пользователя сохраняется в `settings.json` для
   автозаполнения; пароль на диск не записывается.
@@ -92,8 +93,8 @@ API выдаёт JWT, список серверов, статусы, клиен�
 - Вход: логин, пароль, показать/скрыть пароль, «Запомнить логин».
 - Регистрация: логин 3–16 символов (латиница и цифры), пароль не короче 8 символов;
   подтверждение пароля.
-- Telegram: кнопка **«Открыть Telegram»**, копирование команды, ввод 6-значного кода,
-  повторная отправка ссылки с cooldown и возврат к входу.
+- Telegram: QR-код со ссылкой на бота, кнопка **«Открыть Telegram»**, копирование
+  команды, ввод 6-значного кода, повторная отправка ссылки с cooldown и возврат ко входу.
 - Автологин: при наличии `session.json` токен проверяется через `/validate-token`;
   при ошибке показывается обычный вход.
 
@@ -234,7 +235,8 @@ UnderMineLauncher/
 │   │   ├── AuthService.cs     login/register/telegram/validate-token
 │   │   ├── UserClient.cs      user data, servers, statuses, manifest
 │   │   ├── ApiException.cs    статус + код + сообщение API
-│   │   └── TelegramLink.cs    разбор/нормализация ссылок бота
+│   │   ├── TelegramLink.cs    разбор/нормализация ссылок бота
+│   │   └── TelegramQr.cs      клиентская генерация QR для подтверждения
 │   └── Game/
 │       ├── InstallGame.cs     сценарий установки и запуска
 │       ├── ClientSyncService.cs
@@ -808,8 +810,9 @@ manifest.json, launched.marker
    - `JAVA_HOME`;
    - каталоги из `PATH`;
    - Windows: `Program Files` / `Program Files (x86)` для Java, Eclipse Adoptium,
-     Microsoft, Amazon Corretto, Zulu;
-   - Linux: `/usr/lib/jvm/*`.
+     AdoptOpenJDK, Microsoft, Amazon Corretto, Zulu, BellSoft, IBM/Semeru, Oracle;
+   - Linux: `/usr/lib/jvm/*`;
+   - macOS: `/Library/Java/JavaVirtualMachines/*/Contents/Home`.
 4. Скачивание с API:
    - `GET /api/v1.0/java/{major}?os=...&arch=...` с Bearer-токеном;
    - проверка размера и SHA-256 архива;
@@ -952,7 +955,7 @@ instances/<Server>/    игровые инстансы
 dotnet test UnderMineLauncher.sln
 ```
 
-Сейчас **155 тестов**. Покрыто:
+Сейчас **166 тестов**. Покрыто:
 
 - path safety и prune-политики;
 - синхронизация, classpath, ZIP-чанки, параллельная загрузка и кэш хэшей;

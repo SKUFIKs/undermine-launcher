@@ -11,6 +11,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -27,6 +28,12 @@ namespace UnderMine.Core.Game
     /// </summary>
     public class JavaRuntimeService
     {
+        private static readonly TimeSpan ProcessVersionTimeout = TimeSpan.FromSeconds(10);
+        private static readonly Regex JavaVersionRegex = new(
+            @"^[ \t]*(?:openjdk|java)\s+version\s+""(?<version>[^""]+)""",
+            RegexOptions.IgnoreCase | RegexOptions.Multiline |
+            RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
         // Archive downloads are tens of megabytes; use a finite overall timeout while
         // still allowing the caller to cancel immediately.
         private static readonly HttpClient ApiClient = CreateApiClient();
@@ -63,7 +70,7 @@ namespace UnderMine.Core.Game
             // 1. User-configured executable.
             if (!string.IsNullOrWhiteSpace(preferredPath) && File.Exists(preferredPath))
             {
-                var major = GetMajorVersion(preferredPath);
+                var major = await GetMajorVersionAsync(preferredPath, ct).ConfigureAwait(false);
                 if (major <= 0 || major >= requiredMajor)
                     return preferredPath;
 
@@ -74,7 +81,8 @@ namespace UnderMine.Core.Game
             var runtimeRoot = Path.Combine(launcherRoot, "runtime");
             if (Directory.Exists(runtimeRoot))
             {
-                var bundled = PickBestJava(EnumerateJavaExecutables(runtimeRoot), requiredMajor, out var bundledMajor);
+                var (bundled, bundledMajor) = await PickBestJavaAsync(
+                    EnumerateJavaExecutables(runtimeRoot), requiredMajor, ct).ConfigureAwait(false);
                 if (bundled != null)
                 {
                     _reporter.Log($"[Java] Using bundled runtime (Java {bundledMajor}): {bundled}");
@@ -83,7 +91,8 @@ namespace UnderMine.Core.Game
             }
 
             // 3. System Java (JAVA_HOME, PATH, well-known install roots).
-            var systemJava = PickBestJava(FindSystemJava(), requiredMajor, out var systemMajor);
+            var (systemJava, systemMajor) = await PickBestJavaAsync(
+                FindSystemJava(), requiredMajor, ct).ConfigureAwait(false);
             if (systemJava != null)
             {
                 _reporter.Log($"[Java] Using system Java (Java {systemMajor}): {systemJava}");
@@ -103,10 +112,21 @@ namespace UnderMine.Core.Game
 
         /// <summary>Reads the major version of a java executable ("21", "8", ...). 0 when unknown.</summary>
         public static int GetMajorVersion(string javaExe)
+            => GetMajorVersionAsync(javaExe).GetAwaiter().GetResult();
+
+        /// <summary>
+        /// Async version-aware probe. Waiting for the child process is cancellable and capped
+        /// so a broken java binary cannot freeze the launcher or be mistaken
+        /// for a user cancellation.
+        /// </summary>
+        public static async Task<int> GetMajorVersionAsync(
+            string javaExe,
+            CancellationToken ct = default)
         {
             if (VersionCache.TryGetValue(javaExe, out var cached))
                 return cached;
 
+            Process? process = null;
             try
             {
                 var psi = new ProcessStartInfo
@@ -119,22 +139,20 @@ namespace UnderMine.Core.Game
                     CreateNoWindow = true
                 };
 
-                using var process = Process.Start(psi);
+                process = Process.Start(psi);
                 if (process == null) return 0;
 
-                // Start reading both streams before waiting; otherwise a full pipe can deadlock
-                // the process and the timeout below would never be reached.
-                var stdout = process.StandardOutput.ReadToEndAsync();
-                var stderr = process.StandardError.ReadToEndAsync();
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeoutCts.CancelAfter(ProcessVersionTimeout);
 
-                if (!process.WaitForExit(5000))
-                {
-                    try { process.Kill(entireProcessTree: true); } catch { }
-                    return 0;
-                }
+                // Drain both pipes while the process runs; a full pipe can otherwise deadlock
+                // the child before it exits and before the timeout is reached.
+                var stdout = process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+                var stderr = process.StandardError.ReadToEndAsync(timeoutCts.Token);
+                await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
 
                 // `java -version` prints to stderr on all JDKs.
-                var output = stderr.GetAwaiter().GetResult() + stdout.GetAwaiter().GetResult();
+                var output = await stderr.ConfigureAwait(false) + await stdout.ConfigureAwait(false);
                 var version = ParseMajorVersion(output);
 
                 if (version > 0)
@@ -142,9 +160,30 @@ namespace UnderMine.Core.Game
 
                 return version;
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
             catch
             {
                 return 0;
+            }
+            finally
+            {
+                if (process != null)
+                {
+                    try
+                    {
+                        if (!process.HasExited)
+                            process.Kill(entireProcessTree: true);
+                    }
+                    catch
+                    {
+                        // Best effort: the probe result is already unknown.
+                    }
+
+                    process.Dispose();
+                }
             }
         }
 
@@ -153,12 +192,10 @@ namespace UnderMine.Core.Game
         {
             if (string.IsNullOrEmpty(output)) return 0;
 
-            var firstQuote = output.IndexOf('"');
-            if (firstQuote < 0) return 0;
-            var secondQuote = output.IndexOf('"', firstQuote + 1);
-            if (secondQuote < 0) return 0;
+            var match = JavaVersionRegex.Match(output);
+            if (!match.Success) return 0;
 
-            var version = output.Substring(firstQuote + 1, secondQuote - firstQuote - 1);
+            var version = match.Groups["version"].Value;
             var parts = version.Split('.', '_', '-', '+');
             if (parts.Length == 0 || !int.TryParse(parts[0], out var major)) return 0;
 
@@ -174,7 +211,10 @@ namespace UnderMine.Core.Game
         /// (the closest match), or null when none qualifies. Preferring the closest match keeps a build
         /// on the Java major version it targets (e.g. 21) instead of an arbitrary newer one (e.g. 25).
         /// </summary>
-        private static string? PickBestJava(IEnumerable<string> executables, int requiredMajor, out int selectedMajor)
+        private static async Task<(string? Path, int Major)> PickBestJavaAsync(
+            IEnumerable<string> executables,
+            int requiredMajor,
+            CancellationToken ct)
         {
             string? best = null;
             var bestMajor = int.MaxValue;
@@ -182,10 +222,14 @@ namespace UnderMine.Core.Game
 
             foreach (var exe in executables)
             {
+                ct.ThrowIfCancellationRequested();
                 if (!seen.Add(exe)) continue;
 
-                var major = GetMajorVersion(exe);
+                var major = await GetMajorVersionAsync(exe, ct).ConfigureAwait(false);
                 if (major < requiredMajor) continue;
+
+                if (major == requiredMajor)
+                    return (exe, major);
 
                 if (major < bestMajor)
                 {
@@ -194,8 +238,7 @@ namespace UnderMine.Core.Game
                 }
             }
 
-            selectedMajor = bestMajor == int.MaxValue ? 0 : bestMajor;
-            return best;
+            return (best, bestMajor == int.MaxValue ? 0 : bestMajor);
         }
 
         private static IEnumerable<string> EnumerateJavaExecutables(string root)
@@ -204,14 +247,46 @@ namespace UnderMine.Core.Game
                 ? new[] { "java.exe" }
                 : new[] { "java" };
 
-            IEnumerable<string> files;
-            try { files = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories); }
-            catch { yield break; }
+            if (!Directory.Exists(root))
+                yield break;
 
-            foreach (var file in files)
+            var pending = new Stack<string>();
+            pending.Push(root);
+
+            while (pending.Count > 0)
             {
-                if (names.Contains(Path.GetFileName(file), StringComparer.OrdinalIgnoreCase))
-                    yield return file;
+                var directory = pending.Pop();
+
+                string[] files;
+                try { files = Directory.GetFiles(directory); }
+                catch { files = Array.Empty<string>(); }
+
+                foreach (var file in files)
+                {
+                    if (names.Contains(Path.GetFileName(file), StringComparer.OrdinalIgnoreCase))
+                        yield return file;
+                }
+
+                string[] subdirectories;
+                try { subdirectories = Directory.GetDirectories(directory); }
+                catch { continue; }
+
+                foreach (var subdirectory in subdirectories)
+                {
+                    try
+                    {
+                        // Do not follow junctions/symlinks: they can loop or point outside
+                        // the runtime directory and are never provisioned by the launcher.
+                        if ((File.GetAttributes(subdirectory) & FileAttributes.ReparsePoint) != 0)
+                            continue;
+
+                        pending.Push(subdirectory);
+                    }
+                    catch
+                    {
+                        // Skip a directory that disappeared or is inaccessible.
+                    }
+                }
             }
         }
 
@@ -225,7 +300,7 @@ namespace UnderMine.Core.Game
 
             var candidates = new List<string>();
 
-            var javaHome = Environment.GetEnvironmentVariable("JAVA_HOME");
+            var javaHome = NormalizeEnvironmentPath(Environment.GetEnvironmentVariable("JAVA_HOME"));
             if (!string.IsNullOrEmpty(javaHome))
             {
                 candidates.Add(Path.Combine(javaHome, "bin", "java.exe"));
@@ -237,7 +312,7 @@ namespace UnderMine.Core.Game
             {
                 foreach (var rawDir in path.Split(Path.PathSeparator))
                 {
-                    var dir = rawDir.Trim().Trim('"');
+                    var dir = NormalizeEnvironmentPath(rawDir);
                     if (string.IsNullOrEmpty(dir)) continue;
 
                     candidates.Add(Path.Combine(dir, "java.exe"));
@@ -255,10 +330,20 @@ namespace UnderMine.Core.Game
                 {
                     if (string.IsNullOrEmpty(programFiles)) continue;
 
-                    foreach (var vendor in new[] { "Java", "Eclipse Adoptium", "Microsoft", "Amazon Corretto", "Zulu" })
+                    foreach (var vendor in new[]
+                             {
+                                 "Java", "Eclipse Adoptium", "AdoptOpenJDK", "Microsoft",
+                                 "Amazon Corretto", "Zulu", "BellSoft", "IBM", "Semeru", "Oracle"
+                             })
                     {
                         foreach (var dir in SafeDirectories(Path.Combine(programFiles, vendor)))
+                        {
                             candidates.Add(Path.Combine(dir, "bin", "java.exe"));
+
+                            // Some vendor layouts add another directory below the vendor root.
+                            foreach (var nested in SafeDirectories(dir))
+                                candidates.Add(Path.Combine(nested, "bin", "java.exe"));
+                        }
                     }
                 }
             }
@@ -266,6 +351,12 @@ namespace UnderMine.Core.Game
             {
                 foreach (var jvm in SafeDirectories("/usr/lib/jvm"))
                     candidates.Add(Path.Combine(jvm, "bin", "java"));
+
+                if (OperatingSystem.IsMacOS())
+                {
+                    foreach (var jdk in SafeDirectories("/Library/Java/JavaVirtualMachines"))
+                        candidates.Add(Path.Combine(jdk, "Contents", "Home", "bin", "java"));
+                }
             }
 
             var resolved = candidates
@@ -281,13 +372,21 @@ namespace UnderMine.Core.Game
             return resolved;
         }
 
+        private static string NormalizeEnvironmentPath(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return string.Empty;
+
+            return Environment.ExpandEnvironmentVariables(path.Trim().Trim('"')).Trim();
+        }
+
         private static IEnumerable<string> SafeDirectories(string root)
         {
             try
             {
                 return Directory.Exists(root)
-                    ? Directory.EnumerateDirectories(root)
-                    : Enumerable.Empty<string>();
+                    ? Directory.GetDirectories(root)
+                    : Array.Empty<string>();
             }
             catch
             {
@@ -310,7 +409,7 @@ namespace UnderMine.Core.Game
             if (Directory.Exists(targetDir))
             {
                 var existing = EnumerateJavaExecutables(targetDir).FirstOrDefault();
-                if (existing != null && GetMajorVersion(existing) >= major)
+                if (existing != null && await GetMajorVersionAsync(existing, ct).ConfigureAwait(false) >= major)
                     return existing;
             }
 
@@ -368,7 +467,7 @@ namespace UnderMine.Core.Game
                 _reporter.Log($"[Java] JRE {major} installed: {javaExe}");
                 return javaExe;
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 throw;
             }

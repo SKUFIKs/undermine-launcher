@@ -492,7 +492,7 @@ namespace UnderMine.Core.Game
                     Interlocked.Add(ref completedFiles, work.Files.Count);
                     Interlocked.Add(ref completedBytes, Math.Max(0, work.Bundle.Size));
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     throw;
                 }
@@ -694,7 +694,7 @@ namespace UnderMine.Core.Game
 
                     return;
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     throw;
                 }
@@ -829,7 +829,7 @@ namespace UnderMine.Core.Game
                         File.Move(tempPath, localPath, overwrite: true);
                         return;
                     }
-                    catch (OperationCanceledException)
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
                     {
                         throw;
                     }

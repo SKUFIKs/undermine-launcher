@@ -52,6 +52,32 @@ namespace UnderMine.Tests
         {
             Assert.Null(TelegramLink.BuildAppLink("not a link"));
             Assert.Null(TelegramLink.BuildAppLink("https://t.me/"));
+            Assert.Null(TelegramLink.BuildAppLink("http://t.me/staging_undermine_bot?start=link_abc"));
+            Assert.Null(TelegramLink.BuildAppLink("https://evil.example/staging_undermine_bot?start=link_abc"));
+        }
+
+        [Fact]
+        public void GetSafeWebLink_AcceptsTelegramHostsAndRejectsOtherSchemes()
+        {
+            Assert.Equal(BotLink, TelegramLink.GetSafeWebLink(BotLink));
+            Assert.Equal(
+                "https://telegram.me/staging_undermine_bot?start=link_abc123",
+                TelegramLink.GetSafeWebLink("https://telegram.me/staging_undermine_bot?start=link_abc123"));
+            Assert.Null(TelegramLink.GetSafeWebLink("http://t.me/staging_undermine_bot?start=link_abc"));
+            Assert.Null(TelegramLink.GetSafeWebLink("file:///etc/passwd"));
+            Assert.Null(TelegramLink.GetSafeWebLink("javascript:alert(1)"));
+            Assert.Null(TelegramLink.GetSafeWebLink("https://evil.example/staging_undermine_bot?start=link_abc"));
+            Assert.Null(TelegramLink.GetSafeWebLink("https://user:pass@t.me/staging_undermine_bot?start=link_abc"));
+            Assert.Null(TelegramLink.GetSafeWebLink("https://t.me/ab?start=link_abc"));
+        }
+
+        [Fact]
+        public void GetSafeWebLink_RejectsUnsafeStartPayloads()
+        {
+            Assert.Equal(BotLink, TelegramLink.GetSafeWebLink(BotLink + "\r\n"));
+            Assert.Null(TelegramLink.GetStartPayload("https://t.me/staging_undermine_bot?start=bad%0Avalue"));
+            Assert.Null(TelegramLink.GetStartPayload(
+                "https://t.me/staging_undermine_bot?start=" + new string('a', 257)));
         }
     }
 }
