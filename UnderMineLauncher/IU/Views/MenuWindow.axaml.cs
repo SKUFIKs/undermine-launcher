@@ -36,6 +36,7 @@ public partial class MenuWindow : Window
     private bool _updateReadyNotified;
 
     private UserDto? _userInfo;
+    private bool _isProfileStatsRefreshing;
 
     private CancellationTokenSource? _installCts;
     private bool _isInstalling;
@@ -197,9 +198,7 @@ public partial class MenuWindow : Window
         ProfileUsername.Text = profile.RealName;
         ProfileRoleText.Text = FormatRole(profile.Role);
         ProfileUuid.Text = profile.Uuid.ToString();
-        ProfilePlayTime.Text = FormatPlayTime(profile.Statistics?.PlayTime ?? 0);
-        ProfileKills.Text = (profile.Statistics?.Murders ?? 0).ToString("N0");
-        ProfileDeaths.Text = (profile.Statistics?.Deaths ?? 0).ToString("N0");
+        ApplyProfileStatistics(profile.Statistics);
     }
 
     private void PopulateProfile(UserDto user)
@@ -207,8 +206,48 @@ public partial class MenuWindow : Window
         ProfileUsername.Text = user.PlayerName;
         ProfileRoleText.Text = "Игрок";
         ProfileUuid.Text = user.Uuid.ToString();
+        PopulateEmptyStatistics();
+    }
+
+    private void ApplyProfileStatistics(UserStatsDto? stats)
+    {
+        if (stats == null)
+        {
+            PopulateEmptyStatistics();
+            return;
+        }
+
+        ProfilePlayTime.Text = stats.HasServerStats
+            ? PlayerStatisticsFormatter.FormatPlayTime(stats.PlayTimeSeconds)
+            : PlayerStatisticsFormatter.FormatPlayTimeMinutes(stats.PlayTime);
+        ProfileDeaths.Text = PlayerStatisticsFormatter.FormatCount(stats.Deaths);
+
+        if (stats.HasServerStats)
+        {
+            ProfileDistance.Text = PlayerStatisticsFormatter.FormatDistance(stats.DistanceMeters);
+            ProfileMobKills.Text = PlayerStatisticsFormatter.FormatCount(stats.MobKills);
+            ProfilePlayerKills.Text = PlayerStatisticsFormatter.FormatCount(stats.PlayerKills);
+            ProfileDamageDealt.Text = PlayerStatisticsFormatter.FormatDamage(stats.DamageDealt);
+            ProfileDamageTaken.Text = PlayerStatisticsFormatter.FormatDamage(stats.DamageTaken);
+            return;
+        }
+
+        // Legacy API responses only provide total kills/time; detailed metrics are unknown.
+        ProfileDistance.Text = "—";
+        ProfileMobKills.Text = "—";
+        ProfilePlayerKills.Text = "—";
+        ProfileDamageDealt.Text = "—";
+        ProfileDamageTaken.Text = "—";
+    }
+
+    private void PopulateEmptyStatistics()
+    {
         ProfilePlayTime.Text = "—";
-        ProfileKills.Text = "—";
+        ProfileDistance.Text = "—";
+        ProfileMobKills.Text = "—";
+        ProfilePlayerKills.Text = "—";
+        ProfileDamageDealt.Text = "—";
+        ProfileDamageTaken.Text = "—";
         ProfileDeaths.Text = "—";
     }
 
@@ -244,20 +283,32 @@ public partial class MenuWindow : Window
         }
     }
 
-    private static string FormatPlayTime(int totalMinutes)
-    {
-        if (totalMinutes < 60)
-            return $"{totalMinutes} мин";
-
-        var hours = totalMinutes / 60;
-        var minutes = totalMinutes % 60;
-        return minutes > 0 ? $"{hours} ч {minutes} мин" : $"{hours} ч";
-    }
-
-    private void ProfileButton_OnClick(object? sender, RoutedEventArgs e)
+    private async void ProfileButton_OnClick(object? sender, RoutedEventArgs e)
     {
         HideAllPanels();
         ProfilePanel.IsVisible = true;
+        await RefreshProfileStatisticsAsync();
+    }
+
+    private async Task RefreshProfileStatisticsAsync()
+    {
+        if (_isProfileStatsRefreshing)
+            return;
+
+        _isProfileStatsRefreshing = true;
+        try
+        {
+            var stats = await _apiService.GetUserStatistics(_loginResult, CancellationToken.None);
+            await Dispatcher.UIThread.InvokeAsync(() => PopulateProfile(stats));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not refresh player statistics");
+        }
+        finally
+        {
+            _isProfileStatsRefreshing = false;
+        }
     }
 
     private void SettingsButton_OnClick(object? sender, RoutedEventArgs e)
