@@ -108,6 +108,8 @@ namespace UnderMine.Tests
         [InlineData("openjdk version \"17.0.9\" 2023-10-17", 17)]
         [InlineData("openjdk version \"21.0.2\" 2024-01-16", 21)]
         [InlineData("java version \"1.8.0_402\"", 8)]
+        [InlineData("Picked up JAVA_TOOL_OPTIONS: \"-Dfile.encoding=UTF-8\"\nopenjdk version \"21.0.4\" 2024-07-16 LTS", 21)]
+        [InlineData("Picked up _JAVA_OPTIONS: \"-Xmx512m\"\r\njava version \"1.8.0_402\"", 8)]
         [InlineData("", 0)]
         [InlineData("command not found", 0)]
         public void ParseMajorVersion_ReadsMajorFromVersionOutput(string output, int expected)

@@ -89,7 +89,7 @@ namespace UnderMine.Core.Game
                     string? displayName = string.IsNullOrWhiteSpace(serverNameHint) ? folderName : serverNameHint;
                     serverDisplayName = string.IsNullOrWhiteSpace(displayName) ? "Server" : displayName!.Trim();
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     throw;
                 }
@@ -119,7 +119,7 @@ namespace UnderMine.Core.Game
                     manifest = await _userClient.GetBuildManifest(loginResult, ct, serverId)
                         ?? throw new InvalidOperationException("Build manifest not received.");
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     throw;
                 }
@@ -231,7 +231,7 @@ namespace UnderMine.Core.Game
                 _reporter.Log("Game launched successfully!", "SUCCESS");
                 return true;
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 _reporter.Log("Installation cancelled.", "WARN");
                 return false;

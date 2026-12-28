@@ -1,9 +1,11 @@
 ﻿using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,6 +19,9 @@ namespace UnderMine.IU;
 
 public partial class AuthWindow : Window
 {
+    private const double LoginCardWidth = 410;
+    private const double VerificationCardWidth = 680;
+
     private readonly AuthService _authService;
     private readonly ProgressService _reporter;
     private readonly ContextData _contextData;
@@ -352,6 +357,8 @@ public partial class AuthWindow : Window
         ResendButton.IsEnabled = true;
         ResendButton.Content = "Отправить ссылку заново";
 
+        UpdateVerificationQr();
+        AuthCard.Width = VerificationCardWidth;
         LogPanel.IsVisible = false;
         RegPanel.IsVisible = false;
         VerifyPanel.IsVisible = true;
@@ -370,7 +377,7 @@ public partial class AuthWindow : Window
             : $"аккаунт {_pendingUsername}";
 
         VerifyHint.Text =
-            $"Подтвердите {account}: откройте Telegram или скопируйте команду для бота. " +
+            $"Подтвердите {account}: отсканируйте QR-код или откройте Telegram. " +
             "Бот пришлёт 6-значный код." + expiry;
     }
 
@@ -428,15 +435,12 @@ public partial class AuthWindow : Window
         webLink = string.Empty;
         appLink = null;
 
-        if (string.IsNullOrWhiteSpace(_verificationBotLink) ||
-            !Uri.TryCreate(_verificationBotLink, UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
-        {
+        var safeLink = TelegramLink.GetSafeWebLink(_verificationBotLink);
+        if (string.IsNullOrWhiteSpace(safeLink))
             return false;
-        }
 
-        webLink = uri.AbsoluteUri;
-        appLink = TelegramLink.BuildAppLink(_verificationBotLink);
+        webLink = safeLink;
+        appLink = TelegramLink.BuildAppLink(safeLink);
         return true;
     }
 
@@ -587,6 +591,7 @@ public partial class AuthWindow : Window
             _verificationBotLink = result.BotLink;
             _verificationExpiresAt = result.ExpiresAt;
 
+            UpdateVerificationQr();
             BotLinkLabel.Text = TelegramLink.FormatBotName(result.BotLink);
             UpdateVerificationHint();
             CodeBox.Text = string.Empty;
@@ -658,10 +663,12 @@ public partial class AuthWindow : Window
         _verificationBotLink = null;
         _verificationExpiresAt = null;
         CodeBox.Text = string.Empty;
+        ClearVerificationQr();
 
         VerifyPanel.IsVisible = false;
         RegPanel.IsVisible = false;
         LogPanel.IsVisible = true;
+        AuthCard.Width = LoginCardWidth;
 
         SetUIEnabled(true);
         LogBox.Focus();
@@ -731,9 +738,11 @@ public partial class AuthWindow : Window
 
     private void LoginButton_OnClick(object? sender, RoutedEventArgs? e)
     {
+        ClearVerificationQr();
         VerifyPanel.IsVisible = false;
         RegPanel.IsVisible = false;
         LogPanel.IsVisible = true;
+        AuthCard.Width = LoginCardWidth;
 
         // Move focus off the hidden toggle button so its focus adorner is not left behind.
         LogBox.Focus();
@@ -741,11 +750,34 @@ public partial class AuthWindow : Window
 
     private void Registration_OnClick(object? sender, RoutedEventArgs e)
     {
+        ClearVerificationQr();
         VerifyPanel.IsVisible = false;
         RegPanel.IsVisible = true;
         LogPanel.IsVisible = false;
+        AuthCard.Width = LoginCardWidth;
 
         RegLogBox.Focus();
+    }
+
+    private void UpdateVerificationQr()
+    {
+        ClearVerificationQr();
+        if (!TelegramQr.TryCreate(_verificationBotLink, out var qr) || qr == null)
+            return;
+
+        using var stream = new MemoryStream(qr.Png);
+        QrImage.Source = new Bitmap(stream);
+        QrImage.IsVisible = true;
+        QrUnavailableText.IsVisible = false;
+    }
+
+    private void ClearVerificationQr()
+    {
+        var previous = QrImage.Source as Bitmap;
+        QrImage.Source = null;
+        previous?.Dispose();
+        QrImage.IsVisible = false;
+        QrUnavailableText.IsVisible = true;
     }
 
     private async void ShowError(string? msg)
@@ -806,6 +838,7 @@ public partial class AuthWindow : Window
         _resendCooldownCts?.Cancel();
         _resendCooldownCts?.Dispose();
         _resendCooldownCts = null;
+        ClearVerificationQr();
         base.OnClosed(e);
     }
 }

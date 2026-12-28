@@ -23,7 +23,8 @@
             <controls:TitleBar Grid.Row="0" />
 
             <Panel Grid.Row="1">
-                <Border Width="410"
+                <Border x:Name="AuthCard"
+                        Width="410"
                         Padding="28"
                         Background="{DynamicResource BgCardTranslucent}"
                         BorderBrush="{DynamicResource BorderSubtle}"
@@ -141,75 +142,109 @@
                         </StackPanel>
 
                         <!-- ==================== Подтверждение Telegram ==================== -->
-                        <StackPanel x:Name="VerifyPanel" Spacing="14" IsVisible="False">
-                            <StackPanel Spacing="4" HorizontalAlignment="Center">
-                                <Label Content="UnderMine" Classes="TitleLarge" Padding="0"
-                                       HorizontalAlignment="Center" />
-                                <TextBlock Text="Подтверждение" Classes="LabelText"
+                        <Grid x:Name="VerifyPanel"
+                              ColumnDefinitions="220,20,*"
+                              IsVisible="False">
+                            <StackPanel Grid.Column="0"
+                                        Spacing="10"
+                                        VerticalAlignment="Center">
+                                <Border Width="220"
+                                        Height="220"
+                                        Padding="6"
+                                        Background="{DynamicResource White}"
+                                        CornerRadius="10">
+                                    <Grid>
+                                        <Image x:Name="QrImage"
+                                               Stretch="Uniform"
+                                               RenderOptions.BitmapInterpolationMode="None"
+                                               IsVisible="False" />
+                                        <TextBlock x:Name="QrUnavailableText"
+                                                   Margin="12"
+                                                   Text="QR-код недоступен. Откройте Telegram или скопируйте команду."
+                                                   TextAlignment="Center"
+                                                   TextWrapping="Wrap"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource BgSurface}" />
+                                    </Grid>
+                                </Border>
+                                <TextBlock Classes="CaptionText"
+                                           Text="Наведите камеру телефона или откройте ссылку в Telegram"
+                                           TextAlignment="Center"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="2"
+                                        Spacing="12"
+                                        VerticalAlignment="Center">
+                                <StackPanel Spacing="4" HorizontalAlignment="Center">
+                                    <Label Content="UnderMine" Classes="TitleLarge" Padding="0"
                                            HorizontalAlignment="Center" />
-                            </StackPanel>
+                                    <TextBlock Text="Подтверждение" Classes="LabelText"
+                                               HorizontalAlignment="Center" />
+                                </StackPanel>
 
-                            <TextBlock x:Name="VerifyHint"
-                                       Classes="CaptionText"
-                                       Foreground="{DynamicResource TextSecondary}"
-                                       TextWrapping="Wrap"
-                                       TextAlignment="Center"
-                                       Text="Откройте Telegram или скопируйте команду для бота. Бот пришлёт 6-значный код." />
+                                <TextBlock x:Name="VerifyHint"
+                                           Classes="CaptionText"
+                                           Foreground="{DynamicResource TextSecondary}"
+                                           TextWrapping="Wrap"
+                                           TextAlignment="Center"
+                                           Text="Отсканируйте QR-код или откройте Telegram. Бот пришлёт 6-значный код." />
 
-                            <Grid ColumnDefinitions="*,10,Auto"
-                                  HorizontalAlignment="Stretch">
-                                <Button x:Name="OpenTelegramButton"
-                                        Grid.Column="0"
-                                        Content="Открыть Telegram"
-                                        Classes="Secondary"
-                                        Padding="12,0"
+                                <Grid ColumnDefinitions="*,10,Auto"
+                                      HorizontalAlignment="Stretch">
+                                    <Button x:Name="OpenTelegramButton"
+                                            Grid.Column="0"
+                                            Content="Открыть Telegram"
+                                            Classes="Secondary"
+                                            Padding="12,0"
+                                            HorizontalAlignment="Stretch"
+                                            ToolTip.Tip="Откроется приложение Telegram, затем ссылка в браузере"
+                                            Click="OpenTelegramButton_OnClick" />
+                                    <Button x:Name="CopyCommandButton"
+                                            Grid.Column="2"
+                                            Content="Скопировать"
+                                            Classes="Ghost"
+                                            Padding="12,0"
+                                            HorizontalAlignment="Stretch"
+                                            ToolTip.Tip="Скопировать команду /start link_… для отправки боту вручную"
+                                            Click="CopyCommandButton_OnClick" />
+                                </Grid>
+
+                                <TextBlock x:Name="BotLinkLabel"
+                                           Classes="CaptionText"
+                                           TextAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" />
+
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="Код из Telegram" Classes="LabelText" />
+                                    <TextBox x:Name="CodeBox"
+                                             MaxLength="6"
+                                             TextAlignment="Center"
+                                             FontSize="18"
+                                             Watermark="000000"
+                                             KeyDown="CodeBox_OnKeyDown"
+                                             TextInput="CodeBox_OnTextInput" />
+                                </StackPanel>
+
+                                <Button x:Name="ConfirmCodeButton"
+                                        Content="Подтвердить"
+                                        Classes="Primary"
                                         HorizontalAlignment="Stretch"
-                                        ToolTip.Tip="Откроется приложение Telegram, затем ссылка в браузере"
-                                        Click="OpenTelegramButton_OnClick" />
-                                <Button x:Name="CopyCommandButton"
-                                        Grid.Column="2"
-                                        Content="Скопировать"
-                                        Classes="Ghost"
-                                        Padding="12,0"
-                                        HorizontalAlignment="Stretch"
-                                        ToolTip.Tip="Скопировать команду /start link_… для отправки боту вручную"
-                                        Click="CopyCommandButton_OnClick" />
-                            </Grid>
+                                        Click="ConfirmCodeButton_OnClick" />
 
-                            <TextBlock x:Name="BotLinkLabel"
-                                       Classes="CaptionText"
-                                       TextAlignment="Center"
-                                       TextTrimming="CharacterEllipsis" />
-
-                            <StackPanel Spacing="6">
-                                <TextBlock Text="Код из Telegram" Classes="LabelText" />
-                                <TextBox x:Name="CodeBox"
-                                         MaxLength="6"
-                                         TextAlignment="Center"
-                                         FontSize="18"
-                                         Watermark="000000"
-                                         KeyDown="CodeBox_OnKeyDown"
-                                         TextInput="CodeBox_OnTextInput" />
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <Button x:Name="ResendButton"
+                                            Content="Отправить ссылку заново"
+                                            Classes="Link"
+                                            Click="ResendButton_OnClick" />
+                                    <Button x:Name="BackToLoginButton"
+                                            Grid.Column="1"
+                                            Content="Назад ко входу"
+                                            Classes="Link"
+                                            Click="BackToLoginButton_OnClick" />
+                                </Grid>
                             </StackPanel>
-
-                            <Button x:Name="ConfirmCodeButton"
-                                    Content="Подтвердить"
-                                    Classes="Primary"
-                                    HorizontalAlignment="Stretch"
-                                    Click="ConfirmCodeButton_OnClick" />
-
-                            <Grid ColumnDefinitions="*,Auto">
-                                <Button x:Name="ResendButton"
-                                        Content="Отправить ссылку заново"
-                                        Classes="Link"
-                                        Click="ResendButton_OnClick" />
-                                <Button x:Name="BackToLoginButton"
-                                        Grid.Column="1"
-                                        Content="Назад ко входу"
-                                        Classes="Link"
-                                        Click="BackToLoginButton_OnClick" />
-                            </Grid>
-                        </StackPanel>
+                        </Grid>
                     </Grid>
                 </Border>
 
