@@ -39,13 +39,21 @@ public record UserProfileDto(
     string RealName,
     Guid Uuid,
     string Role,
-    UserStatsDto Statistics
+    UserStatsDto? Statistics
 );
 
 public record UserStatsDto(
-    int PlayTime,
-    int Murders,
-    int Deaths
+    long PlayTime,
+    long Murders,
+    long Deaths,
+    long PlayTimeSeconds = 0,
+    long DistanceMeters = 0,
+    long MobKills = 0,
+    long PlayerKills = 0,
+    long DamageDealt = 0,
+    long DamageTaken = 0,
+    bool HasServerStats = false,
+    long? UpdatedAt = null
 );
 
 public class LoginResult
